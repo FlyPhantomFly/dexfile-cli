@@ -4,3 +4,4 @@ skills/
 tests/
 *.jar
 !gradle/wrapper/gradle-wrapper.jar
+!vendor/*.jar

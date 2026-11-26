@@ -75,7 +75,8 @@ final class Commands {
         return ReadOptions.defaultOptions().withTargetApi(api)
                 .withTargetForArt(art)
                 .withOdexInstructions(true)
-                .withExpandedInstructions(api >= 14 && api <= 15);
+                .withExpandedInstructions(api >= 14 && api <= 15)
+                .withLambdaInstructions(api >= 24 && api <= 25);
     }
 
     /**
@@ -273,7 +274,8 @@ final class Commands {
                 .withTargetApi(api)
                 .withTargetForArt(art)
                 .withOdexInstructions(true)
-                .withExpandedInstructions(api >= 14 && api <= 15);
+                .withExpandedInstructions(api >= 14 && api <= 15)
+                .withLambdaInstructions(api >= 24 && api <= 25);
         return new WriteOpts(opts, api, art);
     }
 
@@ -327,23 +329,26 @@ final class Commands {
             for (int api = 1; api <= 36; api++) {
                 for (boolean art : new boolean[]{false, true}) {
                     for (boolean expanded : new boolean[]{false, true}) {
-                        Opcodes table;
-                        try {
-                            ReadOptions opts = ReadOptions.defaultOptions().withTargetApi(api)
-                                    .withTargetForArt(art).withOdexInstructions(true)
-                                    .withExpandedInstructions(expanded);
-                            opts.validate();
-                            v.checkApi(api);
-                            table = Opcodes.of(v, opts);
-                        } catch (RuntimeException e) {
-                            continue; // combination invalid for this version
-                        }
-                        for (int value = 0; value <= 0xFF; value++) {
+                        for (boolean lambda : new boolean[]{false, api >= 24 && api <= 25}) {
+                            Opcodes table;
                             try {
-                                Opcode op = table.getOpcodeByValue(value);
-                                union.computeIfAbsent(value, k -> new TreeSet<>()).add(op.name());
+                                ReadOptions opts = ReadOptions.defaultOptions().withTargetApi(api)
+                                        .withTargetForArt(art).withOdexInstructions(true)
+                                        .withExpandedInstructions(expanded)
+                                        .withLambdaInstructions(lambda);
+                                opts.validate();
+                                v.checkApi(api);
+                                table = Opcodes.of(v, opts);
                             } catch (RuntimeException e) {
-                                // value has no active claimant under this option set
+                                continue; // combination invalid for this version
+                            }
+                            for (int value = 0; value <= 0xFF; value++) {
+                                try {
+                                    Opcode op = table.getOpcodeByValue(value);
+                                    union.computeIfAbsent(value, k -> new TreeSet<>()).add(op.name());
+                                } catch (RuntimeException e) {
+                                    // value has no active claimant under this option set
+                                }
                             }
                         }
                     }

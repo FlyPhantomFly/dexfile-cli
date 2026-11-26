@@ -44,10 +44,15 @@ class AmbiguousOdexTest {
     @Test
     void ambiguitySets() {
         Set<Integer> s = Commands.ambiguousBytes(DexVersion.DEX035);
-        assertEquals(22, s.size());
+        // 22 era-ambiguous bytes + 6 lambda-window bytes (0xf3-0xf9 minus the
+        // never-implemented 0xf4) since the vendored build reads the lambda era
+        assertEquals(28, s.size());
         assertTrue(s.contains(0x73));
         for (int b = 0xe3; b <= 0xeb; b++) assertTrue(s.contains(b), "0x" + Integer.toHexString(b));
-        for (int b = 0xed; b <= 0xf2; b++) assertTrue(s.contains(b), "0x" + Integer.toHexString(b));
+        for (int b = 0xed; b <= 0xf9; b++) {
+            if (b == 0xf4) continue; // carries no instruction (never implemented)
+            assertTrue(s.contains(b), "0x" + Integer.toHexString(b));
+        }
         for (int b = 0xfa; b <= 0xff; b++) assertTrue(s.contains(b), "0x" + Integer.toHexString(b));
 
         // odex=false sweep (test-local; the CLI always reads with odex=true)

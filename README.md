@@ -52,10 +52,13 @@ The wrapper downloads Gradle 9.8.1 on first run, so all you need is a JDK it can
 (this repo is built with JDK 21). The bytecode targets Java 17, so at runtime any JRE 17+
 is fine.
 
-**Dependencies:** `DexFile` and `Smali` are pinned at **v1.7.1** from Maven Central
-(upstream tagged v1.7.1 at the commit this repo briefly vendored — the vendored jars were
-content-identical to the release and have been retired; AndroidMisc v1.0.1 and the ANTLR
-runtime 4.13.2 come transitively via the published POMs).
+**Dependencies:** `DexFile` and `Smali` are currently **vendored** at upstream `dev`
+@ `b0a4837` (unreleased: the Android 7.x lambda opcodes — `invoke-lambda`,
+`create-lambda`, etc., gated behind `withLambdaInstructions` at api 24–25 — and
+`Opcode.candidates`, the public claimant query from the era-ambiguity report;
+see `vendor/README.md`). `AndroidMisc` v1.0.1 and the ANTLR runtime 4.13.2 come from
+Maven Central. When upstream tags the next release, drop the vendored jars and restore
+the Maven pins.
 
 ## Usage
 
