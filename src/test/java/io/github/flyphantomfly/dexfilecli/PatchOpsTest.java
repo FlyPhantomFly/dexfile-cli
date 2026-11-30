@@ -104,4 +104,45 @@ class PatchOpsTest {
         assertTrue(text.contains("renamedFoo"), "renamed method present");
         assertTrue(text.contains("renamedCounter"), "renamed field present");
     }
+
+    @Test
+    void missingRequiredFieldsAreUsageErrors(@TempDir Path dir) throws Exception {
+        Path dexPath = dir.resolve("fixture.dex");
+        Files.write(dexPath, DexIO.write(WriteOptions.defaultOptions()
+                        .withDexVersion(DexVersion.DEX035).withTargetApi(21).withTargetForArt(true),
+                buildFixture()));
+
+        // each of these used to slip through: rename without new_name wrote
+        // the literal string "null" into the dex with rc=0; retarget-invoke
+        // without to_class "matched"; replace-const-string without new wrote
+        // null; flip-flags without set/clear was a silent no-op
+        List<String> bad = List.of(
+                "[{\"op\": \"rename\", \"target\": \"method\", \"class\": \"com.poc.B\", \"name\": \"foo\"}]",
+                "[{\"op\": \"rename\", \"target\": \"method\", \"class\": \"com.poc.B\", \"name\": \"foo\", \"new_name\": 3}]",
+                "[{\"op\": \"rename\", \"target\": \"package\", \"class\": \"com.poc.B\", \"new_name\": \"x\"}]",
+                "[{\"op\": \"retarget-invoke\", \"class\": \"com.poc.B\", \"name\": \"foo\"}]",
+                "[{\"op\": \"replace-const-string\", \"old\": \"from-b\"}]",
+                "[{\"op\": \"flip-flags\", \"class\": \"com.poc.B\"}]",
+                "[{\"op\": \"flip-flags\", \"class\": \"com.poc.B\", \"method\": \"foo\", \"field\": \"counter\", \"set\": [\"FINAL\"]}]",
+                "[{\"op\": \"replace-method-body\", \"class\": \"com.poc.B\", \"method\": \"foo\"}]");
+        for (String opsJson : bad) {
+            Path opsPath = dir.resolve("bad.json");
+            Files.writeString(opsPath, opsJson, StandardCharsets.UTF_8);
+            Commands.UsageException e = assertThrows(Commands.UsageException.class,
+                    () -> Commands.patch(dexPath.toString(), opsPath.toString(),
+                            dir.resolve("never.dex").toString(), null, null, false),
+                    "expected a usage error for: " + opsJson);
+            assertTrue(String.valueOf(e.getMessage()).length() > 5);
+        }
+
+        // the well-formed variant still matches
+        Path opsPath = dir.resolve("ok.json");
+        Files.writeString(opsPath, """
+                [{"op": "rename", "target": "method", "class": "com.poc.B", "name": "foo", "new_name": "renamedFoo"},
+                 {"op": "flip-flags", "class": "com.poc.B", "method": "renamedFoo", "set": ["FINAL"]}]
+                """, StandardCharsets.UTF_8);
+        Map<String, Object> result = Commands.patch(dexPath.toString(), opsPath.toString(),
+                dir.resolve("ok.dex").toString(), null, null, false);
+        assertEquals(1, ((Number) ((Map<?, ?>) ((List<?>) result.get("ops")).get(0)).get("matched")).intValue());
+    }
 }

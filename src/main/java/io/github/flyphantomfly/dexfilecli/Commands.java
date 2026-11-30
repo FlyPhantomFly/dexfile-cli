@@ -1420,6 +1420,87 @@ final class Commands {
                 .stream().filter(t -> t.equals(type)).findAny()
                 .orElseThrow(() -> new UsageException("unknown op '" + type + "' (supported: "
                         + "replace-const-string, rename, retarget-invoke, flip-flags, replace-method-body)"));
+        requireOpFields(op, String.valueOf(type));
+    }
+
+    /**
+     * C2: an op with a missing required field used to slip through as a
+     * silent no-op that still reported matched — or worse, wrote the literal
+     * string "null" into the dex (reproduced: rename without new_name put
+     * "null" in the string table with rc=0). Required fields are validated
+     * up front as usage errors (exit 2).
+     */
+    private static void requireOpFields(Map<String, Object> op, String type) {
+        switch (type) {
+            case "replace-const-string" -> {
+                reqString(op, "old", type);
+                reqString(op, "new", type);
+            }
+            case "rename" -> {
+                Object target = op.get("target");
+                if (!(target instanceof String t) || !List.of("class", "method", "field").contains(t)) {
+                    throw new UsageException("rename needs 'target' of class|method|field, got " + show(target));
+                }
+                reqString(op, "class", type);
+                reqString(op, "new_name", type);
+                if (!"class".equals(t)) {
+                    reqString(op, "name", type);
+                }
+            }
+            case "retarget-invoke" -> {
+                reqString(op, "class", type);
+                reqString(op, "name", type);
+                reqString(op, "to_class", type);
+            }
+            case "flip-flags" -> {
+                reqString(op, "class", type);
+                if (op.containsKey("method") && op.containsKey("field")) {
+                    throw new UsageException("flip-flags takes 'method' or 'field', not both");
+                }
+                if (!op.containsKey("set") && !op.containsKey("clear")) {
+                    throw new UsageException("flip-flags needs 'set' or 'clear' (a JSON array of flag names)");
+                }
+                reqFlagList(op, "set", type);
+                reqFlagList(op, "clear", type);
+            }
+            case "replace-method-body" -> {
+                reqString(op, "class", type);
+                reqString(op, "method", type);
+                reqString(op, "smali", type);
+            }
+            default -> throw new IllegalStateException("unreachable: " + type);
+        }
+    }
+
+    /** A required string field; missing or non-string is a usage error. */
+    private static void reqString(Map<String, Object> op, String key, String type) {
+        if (!op.containsKey(key)) {
+            throw new UsageException(type + " needs '" + key + "'");
+        }
+        if (!(op.get(key) instanceof String)) {
+            throw new UsageException(type + " field '" + key + "' must be a string, got "
+                    + show(op.get(key)));
+        }
+    }
+
+    /** flip-flags set/clear must be lists of strings when present. */
+    private static void reqFlagList(Map<String, Object> op, String key, String type) {
+        if (!op.containsKey(key)) {
+            return;
+        }
+        if (!(op.get(key) instanceof List<?> list)
+                || list.stream().anyMatch(f -> !(f instanceof String))) {
+            throw new UsageException(type + " field '" + key + "' must be a JSON array of flag names");
+        }
+    }
+
+    /** Short rendering of an offending JSON value for usage messages. */
+    private static String show(Object value) {
+        if (value == null) {
+            return "nothing";
+        }
+        String s = Json.encode(value);
+        return s.length() > 40 ? s.substring(0, 40) + "…" : s;
     }
 
     private static int flagValue(String name) {
