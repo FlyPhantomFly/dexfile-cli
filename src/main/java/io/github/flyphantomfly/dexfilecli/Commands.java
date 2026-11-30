@@ -197,6 +197,12 @@ final class Commands {
     }
 
     private static DexVersion versionAt(byte[] data, int off) {
+        // A2: an empty (0-byte) input indexes data[off] unguarded — an empty
+        // file, or an empty .dex entry inside a zip, must read as "no magic"
+        // so the callers report not_a_dex (exit 3), not ArrayIndexOutOfBounds.
+        if (data == null || off < 0 || off + 8 > data.length) {
+            return null;
+        }
         // fast reject: every dex/cdex magic starts with 'd' or 'c'
         char first = (char) (data[off] & 0xFF);
         if (first != 'd' && first != 'c') {
