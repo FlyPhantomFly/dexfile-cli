@@ -1456,9 +1456,35 @@ final class Commands {
     private static final class OpRewriter extends DexRewriter {
         private final List<Map<String, Object>> ops;
         final Map<String, Integer> matched = new HashMap<>();
+        /** class rename map: old dotted name → new dotted name (C1). */
+        private final Map<String, String> classRenames = new LinkedHashMap<>();
 
         OpRewriter(List<Map<String, Object>> ops) {
             this.ops = ops;
+            for (Map<String, Object> op : ops) {
+                if ("rename".equals(op.get("op")) && "class".equals(op.get("target"))) {
+                    classRenames.put(String.valueOf(op.get("class")),
+                            String.valueOf(op.get("new_name")));
+                }
+            }
+        }
+
+        /** C1: the renamed class for *name*, or *name* when no rename hit it. */
+        private String retargetClass(String name) {
+            String out = name;
+            String seen = name;
+            // chase the chain (a rename to a name another rename renames again)
+            while (classRenames.containsKey(seen)) {
+                seen = classRenames.get(seen);
+                out = seen;
+            }
+            return out;
+        }
+
+        /** The descriptor form of retargetClass: Lcom/poc/B; → Lcom/poc/B2;. */
+        private TypeId retargetClass(TypeId type) {
+            String renamed = retargetClass(type.getName());
+            return renamed.equals(type.getName()) ? type : TypeId.ofName(renamed);
         }
 
         private void bump(String type) {
@@ -1509,21 +1535,34 @@ final class Commands {
         @Override
         public MethodId rewriteMethodId(MethodId value) {
             MethodId result = value;
+            TypeId declaring = retargetClass(value.getDeclaringClass());
             for (Map<String, Object> op : opsOf("rename")) {
                 if ("method".equals(op.get("target"))
                         && matches(op, "class", value.getDeclaringClass().getName())
                         && matches(op, "name", value.getName())) {
-                    result = MethodId.of(value.getDeclaringClass(), String.valueOf(op.get("new_name")),
-                            value.getProto());
+                    // C1: the declaring class must be the RENAMED class, or the
+                    // call site points at a class that no longer exists
+                    result = MethodId.of(retargetClass(value.getDeclaringClass()),
+                            String.valueOf(op.get("new_name")), value.getProto());
                     bump("rename");
                 }
             }
             for (Map<String, Object> op : opsOf("retarget-invoke")) {
                 if (matches(op, "class", value.getDeclaringClass().getName())
                         && matches(op, "name", value.getName())) {
-                    result = MethodId.of(TypeId.ofName(String.valueOf(op.get("to_class"))),
+                    // retarget-invoke's to_class resolves through class renames too
+                    result = MethodId.of(retargetClass(
+                            TypeId.ofName(String.valueOf(op.get("to_class")))),
                             value.getName(), value.getProto());
                     bump("retarget-invoke");
+                }
+            }
+            if (result == value) {
+                // no rename op hit this id — still retarget the declaring class
+                // so a class rename keeps every call site pointing at the new class
+                TypeId retargeted = retargetClass(value.getDeclaringClass());
+                if (!retargeted.equals(value.getDeclaringClass())) {
+                    result = MethodId.of(retargeted, value.getName(), value.getProto());
                 }
             }
             return result;
@@ -1536,9 +1575,16 @@ final class Commands {
                 if ("field".equals(op.get("target"))
                         && matches(op, "class", value.getDeclaringClass().getName())
                         && matches(op, "name", value.getName())) {
-                    result = FieldId.of(value.getDeclaringClass(), String.valueOf(op.get("new_name")),
-                            value.getType());
+                    // C1: the declaring class must be the RENAMED class
+                    result = FieldId.of(retargetClass(value.getDeclaringClass()),
+                            String.valueOf(op.get("new_name")), value.getType());
                     bump("rename");
+                }
+            }
+            if (result == value) {
+                TypeId retargeted = retargetClass(value.getDeclaringClass());
+                if (!retargeted.equals(value.getDeclaringClass())) {
+                    result = FieldId.of(retargeted, value.getName(), value.getType());
                 }
             }
             return result;
@@ -1547,6 +1593,22 @@ final class Commands {
         @Override
         public MethodDef rewriteMethodDef(MethodDef value) {
             MethodDef result = super.rewriteMethodDef(value);
+            // C1: the DEFINITION must be renamed too — rewriteMethodId only
+            // touches the id tables, leaving the method's own name behind
+            // (reproduced: outline com.poc.B2 still showed foo after matched:3)
+            String originalClass = currentClass.get();
+            String renamedClass = classRenames.get(originalClass);
+            for (Map<String, Object> op : opsOf("rename")) {
+                if ("method".equals(op.get("target"))
+                        && (matches(op, "class", originalClass) || matches(op, "class", renamedClass))
+                        && matches(op, "name", value.getName())) {
+                    result = MethodDef.unchecked(String.valueOf(op.get("new_name")),
+                            result.getReturnType(), result.getParameters(), result.getAccessFlags(),
+                            result.getHiddenApiFlags(), result.getImplementation(),
+                            result.getAnnotations());
+                    bump("rename-def");
+                }
+            }
             for (Map<String, Object> op : opsOf("flip-flags")) {
                 if (op.containsKey("method") && matches(op, "class", ownerName())
                         && matches(op, "method", value.getName())) {
@@ -1590,6 +1652,19 @@ final class Commands {
         @Override
         public FieldDef rewriteFieldDef(FieldDef value) {
             FieldDef result = super.rewriteFieldDef(value);
+            // C1: the DEFINITION must be renamed too
+            String originalClass = currentClass.get();
+            String renamedClass = classRenames.get(originalClass);
+            for (Map<String, Object> op : opsOf("rename")) {
+                if ("field".equals(op.get("target"))
+                        && (matches(op, "class", originalClass) || matches(op, "class", renamedClass))
+                        && matches(op, "name", value.getName())) {
+                    result = FieldDef.of(String.valueOf(op.get("new_name")), result.getType(),
+                            result.getAccessFlags(), result.getHiddenApiFlags(),
+                            result.getInitialValue(), result.getAnnotations());
+                    bump("rename-def");
+                }
+            }
             for (Map<String, Object> op : opsOf("flip-flags")) {
                 if (op.containsKey("field") && matches(op, "class", ownerName())
                         && matches(op, "field", value.getName())) {
