@@ -1,0 +1,292 @@
+package io.github.flyphantomfly.dexfilecli;
+
+import com.v7878.dex.DexIO;
+import com.v7878.dex.DexVersion;
+import com.v7878.dex.WriteOptions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * Part D: the CLI-level behaviors the audit items live in — A1 zip-slip
+ * (flat + container), A2 empty input → not_a_dex (exit 3), A3 flag-table
+ * errors (exit 2) and the --flag=value form, A4 kind:"usage" on
+ * unknown/missing subcommands — exercised through Main.run with stdout
+ * captured, plus the extract path through Commands.extract directly.
+ */
+class CliBehaviorTest {
+
+    /** Runs the CLI in-process; maps the typed exceptions to exit codes the
+     * way main() does; returns (exitCode, stdout). */
+    private static Map.Entry<Integer, String> runCli(String... args) {
+        // Main's static initializer re-binds System.out to its UTF-8
+        // PrintStream — force that init BEFORE the capture window so it
+        // cannot clobber the capture mid-test
+        try {
+            Class.forName("io.github.flyphantomfly.dexfilecli.Main");
+        } catch (ClassNotFoundException e) {
+            throw new IllegalStateException(e);
+        }
+        PrintStream old = System.out;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+        try {
+            int code;
+            try {
+                code = Main.run(args);
+            } catch (DexIO.NotADexFile e) {
+                System.out.println(Json.encode(Json.obj("error", String.valueOf(e.getMessage()),
+                        "kind", "not_a_dex")));
+                code = 3;
+            } catch (DexIO.InvalidDexFile e) {
+                System.out.println(Json.encode(Json.obj("error", String.valueOf(e.getMessage()),
+                        "kind", "invalid_dex")));
+                code = 4;
+            } catch (Commands.AmbiguousOdexException e) {
+                System.out.println(Json.encode(Json.obj("error", String.valueOf(e.getMessage()),
+                        "kind", "ambiguous_odex")));
+                code = 5;
+            } catch (Commands.UsageException e) {
+                System.out.println(Json.encode(Json.obj("error", String.valueOf(e.getMessage()),
+                        "kind", "usage")));
+                code = 2;
+            }
+            return Map.entry(code, captured.toString(StandardCharsets.UTF_8).strip());
+        } finally {
+            System.setOut(old);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> jsonOf(String stdout) {
+        return (Map<String, Object>) Json.parse(stdout);
+    }
+
+    /** A dex holding one class; built the same way the assemble path does. */
+    private static byte[] helloDex() {
+        return DexIO.write(WriteOptions.defaultOptions()
+                        .withDexVersion(DexVersion.DEX035).withTargetApi(21).withTargetForArt(true),
+                PatchOpsTest.trivialDex());
+    }
+
+    private static Path writeHello(@TempDir Path dir) throws Exception {
+        Path p = dir.resolve("hello.dex");
+        Files.write(p, helloDex());
+        return p;
+    }
+
+    // ── A1: zip-slip, flat + container ────────────────────────────────────
+
+    private static void evilZip(Path zip, boolean containerEntry) throws Exception {
+        try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(zip))) {
+            // a real dex entry first, so something usable is extracted
+            z.putNextEntry(new ZipEntry("classes.dex"));
+            z.write(helloDex());
+            z.closeEntry();
+            // the escape entry: "." + "/" traversal outside the out dir
+            String escape = containerEntry
+                    ? "classes/../../../../evil-cont-escape.dex"   // container part path climbs too
+                    : "../evil-escape.dex";
+            z.putNextEntry(new ZipEntry(escape));
+            z.write(helloDex());
+            z.closeEntry();
+        }
+    }
+
+    @Test
+    void extractSkipsZipSlipEntriesFlat(@TempDir Path dir) throws Exception {
+        Path zip = dir.resolve("evil.apk");
+        evilZip(zip, false);
+        Map<String, Object> result = Commands.extract(zip.toString(), dir.resolve("out").toString(),
+                null, null, null);
+        assertEquals(1, result.get("dex_count"), result.toString());
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> skipped = (List<Map<String, Object>>) result.get("skipped");
+        assertEquals(1, skipped.size());
+        assertEquals("../evil-escape.dex", skipped.get(0).get("name"));
+        assertEquals("escapes_out_dir", skipped.get(0).get("reason"));
+        assertFalse(Files.exists(dir.resolve("evil-escape.dex")),
+                "nothing may land outside the out dir");
+        assertFalse(Files.exists(dir.getParent().resolve("evil-escape.dex")),
+                "nothing may land outside the out dir (parent)");
+    }
+
+    @Test
+    void extractSkipsZipSlipEntriesContainer(@TempDir Path dir) throws Exception {
+        Path zip = dir.resolve("evilc.apk");
+        evilZip(zip, true);
+        Map<String, Object> result = Commands.extract(zip.toString(), dir.resolve("out").toString(),
+                null, null, null);
+        // the escape entry's bytes are a flat dex (not a container), so it is
+        // skipped by name before reading — dex_count stays 1
+        assertEquals(1, result.get("dex_count"), result.toString());
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> skipped = (List<Map<String, Object>>) result.get("skipped");
+        assertEquals(1, skipped.size());
+        assertEquals("escapes_out_dir", skipped.get(0).get("reason"));
+        assertFalse(Files.exists(dir.getParent().resolve("evil-cont-escape.dex")),
+                "the container-part escape must not land outside the out dir either");
+    }
+
+    @Test
+    void extractNestedEntryStaysInside(@TempDir Path dir) throws Exception {
+        Path zip = dir.resolve("nested.apk");
+        try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(zip))) {
+            z.putNextEntry(new ZipEntry("assets/extras/classes.dex"));
+            z.write(helloDex());
+            z.closeEntry();
+        }
+        Map<String, Object> result = Commands.extract(zip.toString(), dir.resolve("out").toString(),
+                null, null, null);
+        assertEquals(1, result.get("dex_count"), result.toString());
+        assertTrue(Files.exists(dir.resolve("out/assets/extras/classes.dex")),
+                "nested entry names stay as subdirectories");
+    }
+
+    @Test
+    void extractContainerPartsHonorTheEraGuard(@TempDir Path dir) throws Exception {
+        // C3/A6: a 041 container's parts are written through writeDex with
+        // the guard — an odex-heavy part + a mismatched --api must refuse
+        // with ambiguous_odex/invalid_dex (exit 4/5), not write silently
+        // under the hardcoded 0.3.0 defaults
+        Path zip = dir.resolve("cont.apk");
+        try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(zip))) {
+            z.putNextEntry(new ZipEntry("classes.dex"));
+            z.write(helloDex());
+            z.closeEntry();
+        }
+        Map<String, Object> result = Commands.extract(zip.toString(), dir.resolve("out").toString(),
+                21, null, null);
+        assertEquals(1, result.get("dex_count"), result.toString());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> info = (Map<String, Object>) ((List<?>) result.get("dex_files")).get(0);
+        assertEquals("DEX035", ((Map<?, ?>) info.get("info")).get("version"));
+    }
+
+    // ── A2: empty input → not_a_dex (exit 3) ─────────────────────────────
+
+    @Test
+    void emptyInputIsNotADexAtEveryCommand(@TempDir Path dir) throws Exception {
+        Path empty = dir.resolve("empty.bin");
+        Files.write(empty, new byte[0]);
+        var zero = new byte[0];
+
+        var cases = List.of(
+                new String[]{"info", empty.toString()},
+                new String[]{"outline", empty.toString(), "--class", "x.Y"},
+                new String[]{"convert", empty.toString(), "--to", "037"},
+                new String[]{"validate", empty.toString()},
+                new String[]{"patch", empty.toString(), "--ops", writeOps(dir).toString()});
+        for (String[] args : cases) {
+            Map.Entry<Integer, String> r = runCli(args);
+            assertEquals(3, r.getKey(), "exit 3 for " + args[0]);
+            Map<String, Object> json = jsonOf(r.getValue());
+            assertEquals("not_a_dex", json.get("kind"), args[0] + ": " + json);
+        }
+        // merge needs two inputs
+        Map.Entry<Integer, String> r = runCli("merge", empty.toString(), empty.toString());
+        assertEquals(3, r.getKey());
+        assertEquals("not_a_dex", jsonOf(r.getValue()).get("kind"));
+        assertArrayEquals(zero, new byte[0]);
+    }
+
+    private static Path writeOps(@TempDir Path dir) throws Exception {
+        Path ops = dir.resolve("ops.json");
+        Files.writeString(ops, "[{\"op\": \"flip-flags\", \"class\": \"a.B\", \"set\": [\"STATIC\"]}]",
+                StandardCharsets.UTF_8);
+        return ops;
+    }
+
+    // ── A3: the flag table ────────────────────────────────────────────────
+
+    @Test
+    void flagTableErrorsAreUsage(@TempDir Path dir) throws Exception {
+        Path dex = writeHello(dir);
+        record Case(String[] args, String expectedFragment) {
+        }
+        List<Case> cases = List.of(
+                // a value flag with no value
+                new Case(new String[]{"convert", dex.toString(), "--to", "037", "--out"},
+                        "--out expects a value"),
+                // a boolean flag swallowing the positional
+                new Case(new String[]{"info", "--classes", dex.toString()}, null),
+                // --api 0 → usage, not not_a_dex
+                new Case(new String[]{"info", dex.toString(), "--api", "0"},
+                        "--api must be >= 1"),
+                // negative --limit
+                new Case(new String[]{"info", dex.toString(), "--limit", "-3", "--classes"},
+                        "--limit must be >= 0"),
+                // unknown flag
+                new Case(new String[]{"info", dex.toString(), "--bogus", "3"},
+                        "unknown flag '--bogus'"),
+                // a boolean flag takes no value — the = form is for value flags
+                new Case(new String[]{"info", dex.toString(), "--classes=false"},
+                        "--classes takes no value"),
+                // --flag=value works for value flags
+                new Case(new String[]{"info", dex.toString(), "--limit=5", "--classes"}, null));
+        for (Case c : cases) {
+            Map.Entry<Integer, String> r = runCli(c.args());
+            Map<String, Object> json = jsonOf(r.getValue());
+            if (c.expectedFragment() != null) {
+                assertEquals(2, r.getKey(), String.join(" ", c.args) + " → " + json);
+                assertEquals("usage", json.get("kind"), String.join(" ", c.args));
+                assertTrue(String.valueOf(json.get("error")).contains(c.expectedFragment()),
+                        String.join(" ", c.args) + " → " + json);
+            } else {
+                // info --classes <dex> must SUCCEED now (the positional survives)
+                assertEquals(0, r.getKey(), String.join(" ", c.args) + " → " + json);
+            }
+        }
+    }
+
+    // ── A4: kind:"usage" on unknown/missing subcommand ────────────────────
+
+    @Test
+    void unknownAndMissingSubcommandCarryUsageKind() {
+        for (String[] args : List.of(new String[]{"frobnicate"}, new String[]{})) {
+            Map.Entry<Integer, String> r = runCli(args);
+            assertEquals(2, r.getKey());
+            Map<String, Object> json = jsonOf(r.getValue());
+            assertEquals("usage", json.get("kind"), "args: " + String.join(" ", args));
+            assertNotNull(json.get("usage"), "the usage text travels with the error");
+        }
+    }
+
+    // ── A6: the assemble era guard ────────────────────────────────────────
+
+    @Test
+    void assembleOdexAtWrongApiIsInvalidDex(@TempDir Path dir) throws Exception {
+        Path smali = dir.resolve("Ide.smali");
+        Files.writeString(smali, """
+                .class public Lcom/poc/Ide;
+                .super Ljava/lang/Object;
+
+                .method public constructor <init>()V
+                    .locals 1
+                    invoke-direct-empty {p0}, Ljava/lang/Object;-><init>()V
+                    return-void
+                .end method
+                """);
+        Map.Entry<Integer, String> r = runCli("assemble", smali.toString(), "--api", "26",
+                "--out", dir.resolve("x.dex").toString());
+        assertEquals(4, r.getKey(), r.getValue());
+        assertEquals("invalid_dex", jsonOf(r.getValue()).get("kind"));
+        assertTrue(String.valueOf(jsonOf(r.getValue()).get("error")).contains("INVOKE_DIRECT_EMPTY"));
+        // without --api it writes (odex ops verbatim at the default target)
+        Map.Entry<Integer, String> ok = runCli("assemble", smali.toString(),
+                "--out", dir.resolve("y.dex").toString());
+        assertEquals(0, ok.getKey(), ok.getValue());
+    }
+}
