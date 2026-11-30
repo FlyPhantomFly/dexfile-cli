@@ -547,11 +547,16 @@ final class Commands {
     }
 
     private static String ambiguousNote(int readApi, boolean readArt, String ops, String bytes) {
+        return ambiguousNote("api " + readApi + " (" + (readArt ? "art" : "dalvik") + ")", ops, bytes);
+    }
+
+    /** C4: interpretations variant — merges may read ambiguous inputs at several interpretations. */
+    private static String ambiguousNote(String interpretation, String ops, String bytes) {
         return "era-ambiguous odex opcodes present (" + ops + " at byte" + (bytes.contains(",") ? "s" : "")
                 + " " + bytes + "): the same bytes decode as different instructions under "
-                + "dalvik- vs art-era interpretations; this file was read at api " + readApi
-                + " (" + (readArt ? "art" : "dalvik") + ") — writing under a different api/era "
-                + "changes their meaning silently; pin --era or pass --allow-ambiguous-odex";
+                + "dalvik- vs art-era interpretations; the ambiguous input(s) were read at "
+                + interpretation + " — writing under a different api/era changes their meaning "
+                + "silently; pin --era or pass --allow-ambiguous-odex";
     }
 
     private static final String ODEX_NOTE =
@@ -1295,9 +1300,20 @@ final class Commands {
             Map<String, Object> last = (Map<String, Object>) perInput.get(perInput.size() - 1);
             attachScan(last, scans.get(scans.size() - 1), false);
         }
+        // C4: the guard must judge each input's ambiguous bytes against the
+        // interpretation THEY were read under — the old aggregate used
+        // scans.get(0).readApi()/readArt(), so a merge was refused or allowed
+        // depending on INPUT ORDER (reproduced: merge --allow-cdex plain.dex
+        // odexd.dex rc=5, but odexd.dex plain.dex rc=0; the ambiguous input
+        // was read at exactly the write interpretation in the second case).
+        boolean overridden = false;
+        for (OdexScan scan : scans) {
+            if (guardAmbiguousWrite(scan, wo, allowAmbiguous, "merge")) {
+                overridden = true;
+            }
+        }
         OdexScan agg = aggregateScans(scans, scans.isEmpty() ? 0 : scans.get(0).readApi(),
                 scans.isEmpty() ? false : scans.get(0).readArt());
-        boolean overridden = guardAmbiguousWrite(agg, wo, allowAmbiguous, "merge");
 
         String path = outPath != null ? outPath : defaultOut(inputs.get(0), ".merged.dex");
         try {
@@ -1333,7 +1349,14 @@ final class Commands {
             out.put("ambiguous_bytes", agg.ambiguousBytes().stream()
                     .map(b -> String.format("0x%02x", b)).toList());
             if (overridden) {
-                out.put("warning", ambiguousNote(agg.readApi(), agg.readArt(),
+                // C4: the note must name the interpretation the ambiguous
+                // inputs were read under — not input 0's
+                List<String> interps = scans.stream()
+                        .filter(s -> s.ambiguousOdexInstructions() > 0)
+                        .map(s -> "api " + s.readApi() + ", " + (s.readArt() ? "art" : "dalvik"))
+                        .distinct()
+                        .toList();
+                out.put("warning", ambiguousNote(String.join(" and ", interps),
                         String.join(", ", agg.ambiguousOps()), hexBytes(agg.ambiguousBytes())));
             }
         }
