@@ -118,7 +118,8 @@ public final class Main {
             }
             case "extract" -> {
                 require(positional.size() == 1, "extract needs exactly one input file");
-                out = Commands.extract(positional.get(0), flags.get("out"), api, era);
+                Integer maxEntryMb = intFlag(flags, "max-entry-mb");
+                out = Commands.extract(positional.get(0), flags.get("out"), api, era, maxEntryMb);
             }
             case "convert" -> {
                 require(positional.size() == 1, "convert needs exactly one input file");

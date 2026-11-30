@@ -685,52 +685,168 @@ final class Commands {
 
     // ── extract ───────────────────────────────────────────────────────────
 
-    static Map<String, Object> extract(String input, String outDir, Integer apiOverride, String era) {
-        byte[] data = readFile(input);
-        String dir = outDir != null ? outDir : defaultOut(input, "_dex_extract");
-        List<Object> dexes = new ArrayList<>();
+    /**
+     * Default per-entry cap for extract, matching the wrapper's
+     * DEFAULT_ENTRY_CAP_MB; overridable with --max-entry-mb (0 disables).
+     */
+    static final int DEFAULT_MAX_ENTRY_MB = 256;
 
-        if (isZip(data)) {
-            try (ZipFile zip = new ZipFile(dumpToTemp(input).toFile())) {
-                Enumeration<? extends ZipEntry> entries = zip.entries();
-                while (entries.hasMoreElements()) {
-                    ZipEntry entry = entries.nextElement();
-                    if (entry.isDirectory() || !entry.getName().endsWith(".dex")) {
-                        continue;
+    /**
+     * Extract: zip inputs are opened directly (the whole file is never held in
+     * memory), entries are streamed to disk under a per-entry cap, and entry
+     * names are validated against the output directory (zip-slip refusal).
+     * Nested entry names (assets/x.dex) are kept as subdirectories inside the
+     * output dir; anything resolving outside it (absolute, "..", backslash,
+     * NUL) is skipped and reported in an additive "skipped" key with the
+     * reason ("escapes_out_dir" / "bad_name" / "too_large"). A bare .dex input
+     * still reads whole (one file, same cap as a hard error).
+     */
+    static Map<String, Object> extract(String input, String outDir, Integer apiOverride, String era,
+                                       Integer maxEntryMb) {
+        int capMb = maxEntryMb != null ? maxEntryMb : DEFAULT_MAX_ENTRY_MB;
+        long capBytes = capMb <= 0 ? Long.MAX_VALUE : capMb * 1024L * 1024L;
+        String dir = outDir != null ? outDir : defaultOut(input, "_dex_extract");
+        Path out = Path.of(dir).toAbsolutePath().normalize();
+        List<Object> dexes = new ArrayList<>();
+        List<Object> skipped = new ArrayList<>();
+
+        // sniff: only the first 4 bytes decide zip vs dex (the whole file is
+        // never preloaded — R8/C7)
+        try (InputStream sniff = Files.newInputStream(Path.of(input))) {
+            byte[] magic = new byte[4];
+            int n = sniff.readNBytes(magic, 0, 4);
+            if (n == 4 && magic[0] == 'P' && magic[1] == 'K' && magic[2] == 3 && magic[3] == 4) {
+                try (ZipFile zip = new ZipFile(Path.of(input).toFile())) {
+                    Enumeration<? extends ZipEntry> entries = zip.entries();
+                    while (entries.hasMoreElements()) {
+                        ZipEntry entry = entries.nextElement();
+                        if (entry.isDirectory() || !entry.getName().endsWith(".dex")) {
+                            continue;
+                        }
+                        String reason = checkEntryName(entry.getName(), out);
+                        if (reason != null) {
+                            skipped.add(Json.obj("name", entry.getName(), "reason", reason));
+                            continue;
+                        }
+                        long declared = entry.getSize();
+                        if (capMb > 0 && declared > capBytes) {
+                            skipped.add(Json.obj("name", entry.getName(), "reason", "too_large"));
+                            continue;
+                        }
+                        Path target = out.resolve(entry.getName()).normalize();
+                        Files.createDirectories(target.getParent());
+                        byte[] dexBytes;
+                        try (InputStream in = zip.getInputStream(entry)) {
+                            dexBytes = readBounded(in, capBytes, entry.getName());
+                        } catch (TooLargeException e) {
+                            // declared size lied — the streamed read caught it
+                            Files.deleteIfExists(target);
+                            skipped.add(Json.obj("name", entry.getName(), "reason", "too_large"));
+                            continue;
+                        }
+                        dexes.addAll(extractDexBlob(dexBytes, entry.getName(), out.toString(),
+                                apiOverride, era));
                     }
-                    byte[] dexBytes = zip.getInputStream(entry).readAllBytes();
-                    dexes.addAll(extractDexBlob(dexBytes, entry.getName(), dir, apiOverride, era));
+                } catch (IOException e) {
+                    throw new UsageException("cannot read zip '" + input + "': " + e.getMessage());
                 }
-            } catch (IOException e) {
-                throw new UsageException("cannot read zip '" + input + "': " + e.getMessage());
+            } else {
+                byte[] data = readFile(input);
+                if (capMb > 0 && data.length > capBytes) {
+                    throw new UsageException("input is " + data.length / (1024 * 1024)
+                            + " MB, above the " + capMb + " MB entry cap (raise --max-entry-mb, or set it to 0)");
+                }
+                dexes.addAll(extractDexBlob(data, Path.of(input).getFileName().toString(),
+                        out.toString(), apiOverride, era));
             }
-            if (dexes.isEmpty()) {
-                throw new DexIO.NotADexFile("no classes*.dex entries inside '" + input + "'");
-            }
-        } else {
-            dexes.addAll(extractDexBlob(data, Path.of(input).getFileName().toString(), dir, apiOverride, era));
+        } catch (IOException e) {
+            throw new UsageException("cannot read '" + input + "': " + e.getMessage());
         }
-        return Json.obj("input", input, "out_dir", dir, "dex_files", dexes, "dex_count", dexes.size());
+        if (dexes.isEmpty() && skipped.isEmpty()) {
+            throw new DexIO.NotADexFile("no classes*.dex entries inside '" + input + "'");
+        }
+        if (dexes.isEmpty()) {
+            throw new DexIO.NotADexFile("no usable classes*.dex entries inside '" + input
+                    + "' (" + skipped.size() + " skipped)");
+        }
+        Map<String, Object> result = Json.obj("input", input, "out_dir", dir,
+                "dex_files", dexes, "dex_count", dexes.size());
+        if (!skipped.isEmpty()) {
+            result.put("skipped", skipped);
+        }
+        return result;
     }
 
-    private static Path dumpToTemp(String input) throws IOException {
-        Path tmp = Files.createTempFile("dexfile-cli-", ".zip");
-        Files.write(tmp, readFile(input));
-        tmp.toFile().deleteOnExit();
-        return tmp;
+    /** A streamed read hit the cap (the declared zip size can lie). */
+    private static final class TooLargeException extends IOException {
+        TooLargeException(String message) {
+            super(message);
+        }
+    }
+
+    /** Reads at most capBytes (detected while streaming; the header can lie). */
+    private static byte[] readBounded(InputStream in, long capBytes, String label) throws IOException {
+        java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+        byte[] chunk = new byte[1024 * 1024];
+        long total = 0;
+        int n;
+        while ((n = in.read(chunk)) > 0) {
+            total += n;
+            if (total > capBytes) {
+                throw new TooLargeException(label + " exceeds the entry cap while streaming");
+            }
+            buf.write(chunk, 0, n);
+        }
+        return buf.toByteArray();
+    }
+
+    /**
+     * A1: resolve the entry name against the (normalized, absolute) output
+     * directory; refuse anything not strictly inside it. Returns an error
+     * reason, or null when the name is acceptable.
+     */
+    private static String checkEntryName(String entryName, Path outDir) {
+        if (entryName.contains("\\") || entryName.contains("\u0000")) {
+            return "bad_name";
+        }
+        Path p = Path.of(entryName);
+        if (p.isAbsolute()) {
+            return "escapes_out_dir";
+        }
+        Path resolved = outDir.resolve(entryName).normalize();
+        if (!resolved.startsWith(outDir) || resolved.equals(outDir)) {
+            return "escapes_out_dir";
+        }
+        return null;
     }
 
     private static List<Object> extractDexBlob(byte[] data, String label, String dir, Integer apiOverride, String era) {
         List<Object> out = new ArrayList<>();
         DexVersion v = versionAt(data, 0);
         if (v != null && v.isDexContainer()) {
+            int readApi = apiOverride != null ? apiOverride : v.getMinApi();
+            boolean readArt = readArtOf(readApi, era);
             Dex[] parts = DexIO.readDexContainer(readOptions(v, apiOverride, era), data, 0);
+            WriteOpts wo = writeOptionsEx(DexVersion.DEX035, apiOverride, era);
+            List<OdexScan> scans = new ArrayList<>();
+            for (Dex part : parts) {
+                scans.add(scanModel(part, v, readApi, era));
+            }
+            boolean overridden = guardAmbiguousWrite(
+                    aggregateScans(scans, readApi, readArt), wo, false, "extract");
             for (int i = 0; i < parts.length; i++) {
                 String name = label + ".part" + i + ".dex";
                 String path = Path.of(dir, name).toString();
-                writeFile(path, DexIO.write(writeOptions(DexVersion.DEX035), parts[i]));
-                out.add(Json.obj("name", name, "path", path, "from", v.name(),
-                        "classes", parts[i].getClasses().size(), "container_part", true));
+                Map<String, Object> partInfo = Json.obj("name", name, "path", path, "from", v.name(),
+                        "classes", parts[i].getClasses().size(), "container_part", true);
+                writeDex(path, wo.opts(), parts[i], v, scans.get(i).ambiguousOps(),
+                        scans.get(i).ambiguousBytes());
+                if (overridden) {
+                    partInfo.put("warning", ambiguousNote(readApi, readArt,
+                            String.join(", ", scans.get(i).ambiguousOps()),
+                            hexBytes(scans.get(i).ambiguousBytes())));
+                }
+                out.add(partInfo);
             }
             return out;
         }
@@ -749,7 +865,7 @@ final class Commands {
         return out;
     }
 
-    // ── convert ───────────────────────────────────────────────────────────
+    // ── convert ──
 
     static DexVersion parseVersion(String s) {
         String normalized = s.toUpperCase(Locale.ROOT).replace("-", "");
