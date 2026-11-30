@@ -610,6 +610,20 @@ final class Commands {
                         + "target — era-specific instructions pin the targetApi range. " + hint + extra);
             }
             throw e;
+        } catch (IllegalStateException e) {
+            // N4: a write that exceeds a 64K section limit used to leak the
+            // raw IllegalStateException (reproduced: assemble of a class with
+            // 70k method refs printed 'Size(70003) should not exceed
+            // limit(65534)' as kind=unexpected exit 1; merge already mapped
+            // it to a usage error). Every command gets the same honest
+            // usage error naming the section and the split path.
+            String message = String.valueOf(e.getMessage());
+            if (message.contains("should not exceed limit")) {
+                throw new UsageException("the write exceeds a 64K section limit: " + message
+                        + " — split the classes across dex files first"
+                        + ("merge".equals(command) ? " and merge each shard separately" : ""));
+            }
+            throw e;
         }
         writeFile(path, out);
     }
@@ -991,7 +1005,13 @@ final class Commands {
             target = DexVersion.forApi(apiOverride);
         }
         String path = outPath != null ? outPath : defaultOut(label, ".dex");
-        writeFile(path, DexIO.write(writeOptionsEx(target, apiOverride, era).opts(), Dex.of(cls)));
+        // A6 + N4: assemble routes through writeDex like every other writer —
+        // the constraint failure maps to an honest invalid_dex (exit 4) with
+        // the era hint, and a 64K-limit failure maps to a usage error
+        // (reproduced at 0.3.0: 'assemble Ide.smali --api 26' leaked the raw
+        // 'Constraints for opcode INVOKE_DIRECT_EMPTY' as kind=unexpected).
+        WriteOpts wo = writeOptionsEx(target, apiOverride, era);
+        writeDex(path, wo.opts(), Dex.of(cls), target, List.of(), List.of(), "assemble");
         return Json.obj(
                 "out", path,
                 "class", cls.getType().getName(),
@@ -1324,17 +1344,10 @@ final class Commands {
                 scans.isEmpty() ? false : scans.get(0).readArt());
 
         String path = outPath != null ? outPath : defaultOut(inputs.get(0), ".merged.dex");
-        try {
-            writeDex(path, wo.opts(), Dex.of(classes), target,
-                    agg.ambiguousOps(), agg.ambiguousBytes(), "merge");
-        } catch (IllegalStateException e) {
-            String message = String.valueOf(e.getMessage());
-            if (message.contains("should not exceed limit")) {
-                throw new UsageException("merged dex exceeds a 64K section limit: " + message
-                        + " — split the inputs first and merge each shard separately");
-            }
-            throw e;
-        }
+        // N4: writeDex itself maps a 64K-limit write failure to the usage
+        // error below (with the "merge each shard" tail via the command tag)
+        writeDex(path, wo.opts(), Dex.of(classes), target,
+                agg.ambiguousOps(), agg.ambiguousBytes(), "merge");
         boolean cdexOut = target.isCompact();
         boolean containerOut = target.isDexContainer();
         Map<String, Object> out = Json.obj(
