@@ -1735,8 +1735,23 @@ final class Commands {
                 if (matches(op, "class", ownerName()) && matches(op, "method", value.getName())) {
                     try {
                         String body = String.valueOf(op.get("smali")).strip();
+                        // N2: a full ".method … .end method" block is accepted
+                        // syntactically, but the vendored Smali cannot parse a
+                        // truncated block (reproduced: 'line 4:21: unexpected
+                        // end of input') — feed only the inner body to the
+                        // synthetic frame below.
+                        if (body.startsWith(".method ")) {
+                            int headerEnd = body.indexOf('\n');
+                            if (headerEnd < 0) {
+                                throw new UsageException(
+                                        "replace-method-body smali has a .method header "
+                                        + "but no body");
+                            }
+                            body = body.substring(headerEnd + 1).strip();
+                        }
                         if (body.endsWith(".end method")) {
-                            body = body.substring(0, body.length() - ".end method".length()).stripTrailing();
+                            body = body.substring(0, body.length()
+                                    - ".end method".length()).stripTrailing();
                         }
                         if (!body.startsWith(".method ")) {
                             // the vendored Smali (upstream main) parses full methods
@@ -1746,7 +1761,6 @@ final class Commands {
                                     + body + "\n.end method";
                         }
                         MethodDef parsed = SmaliIO.parseMethod(body);
-                        // preserve the original hidden-API flags: the smali text cannot express them
                         result = MethodDef.unchecked(parsed.getName(), parsed.getReturnType(),
                                 parsed.getParameters(), parsed.getAccessFlags(),
                                 value.getHiddenApiFlags(), parsed.getImplementation(),

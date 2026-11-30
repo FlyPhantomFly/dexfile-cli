@@ -69,6 +69,106 @@ class PatchOpsTest {
                         CodeBuilder::return_void)));
     }
 
+    /** D1: the ops the rename test does not cover, with matched counts AND
+     * resulting content (outline / string-table re-read). All observed live
+     * before being written down (round-8 Part D). */
+    @Test
+    void replaceConstStringRewritesTheTable(@TempDir Path dir) throws Exception {
+        Path dexPath = dir.resolve("fixture.dex");
+        Files.write(dexPath, DexIO.write(WriteOptions.defaultOptions()
+                        .withDexVersion(DexVersion.DEX035).withTargetApi(21).withTargetForArt(true),
+                buildFixture()));
+        Map<String, Object> op = Json.obj("op", "replace-const-string",
+                "old", "from-b", "new", "REPLACED");
+        Path opsPath = dir.resolve("ops.json");
+        Files.writeString(opsPath, Json.encode(List.of(op)), StandardCharsets.UTF_8);
+        Map<String, Object> result = Commands.patch(dexPath.toString(), opsPath.toString(),
+                dir.resolve("p.dex").toString(), null, null, false);
+        assertEquals(1, matched(result), result.toString());
+        String text = new String(Files.readAllBytes(dir.resolve("p.dex")),
+                StandardCharsets.ISO_8859_1);
+        assertTrue(text.contains("REPLACED"), "the new string is in the table");
+        assertFalse(text.contains("from-b"), "the old string is gone");
+    }
+
+    @Test
+    void retargetInvokeRewritesCallSites(@TempDir Path dir) throws Exception {
+        Path dexPath = dir.resolve("fixture.dex");
+        Files.write(dexPath, DexIO.write(WriteOptions.defaultOptions()
+                        .withDexVersion(DexVersion.DEX035).withTargetApi(21).withTargetForArt(true),
+                buildFixture()));
+        Map<String, Object> op = Json.obj("op", "retarget-invoke",
+                "class", "com.poc.B", "name", "foo", "to_class", "com.poc.Z");
+        Path opsPath = dir.resolve("ops.json");
+        Files.writeString(opsPath, Json.encode(List.of(op)), StandardCharsets.UTF_8);
+        Map<String, Object> result = Commands.patch(dexPath.toString(), opsPath.toString(),
+                dir.resolve("p.dex").toString(), null, null, false);
+        assertEquals(1, matched(result), result.toString());
+        String text = new String(Files.readAllBytes(dir.resolve("p.dex")),
+                StandardCharsets.ISO_8859_1);
+        assertTrue(text.contains("Lcom/poc/Z;"), "the call site points at the new class");
+    }
+
+    @Test
+    void flipFlagsRewritesAccessFlags(@TempDir Path dir) throws Exception {
+        Path dexPath = dir.resolve("fixture.dex");
+        Files.write(dexPath, DexIO.write(WriteOptions.defaultOptions()
+                        .withDexVersion(DexVersion.DEX035).withTargetApi(21).withTargetForArt(true),
+                buildFixture()));
+        Map<String, Object> op = Json.obj("op", "flip-flags",
+                "class", "com.poc.B", "method", "foo",
+                "set", List.of("FINAL"), "clear", List.of("PUBLIC"));
+        Path opsPath = dir.resolve("ops.json");
+        Files.writeString(opsPath, Json.encode(List.of(op)), StandardCharsets.UTF_8);
+        Map<String, Object> result = Commands.patch(dexPath.toString(), opsPath.toString(),
+                dir.resolve("p.dex").toString(), null, null, false);
+        assertEquals(1, matched(result), result.toString());
+        Map<String, Object> outline = Commands.outline(dir.resolve("p.dex").toString(),
+                "com.poc.B", null, null);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> methods = (List<Map<String, Object>>) outline.get("methods");
+        assertEquals("static final", methods.get(0).get("flags"),
+                "set FINAL + clear PUBLIC must both land (the method was public static)");
+    }
+
+    /** N2 regression: a full ".method … .end method" smali block parses (it
+     * did not at 0.3.0 — 'line 4:21: unexpected end of input'): the header
+     * line is stripped and the inner body goes through the synthetic frame.
+     * The access-flag behavior is N3's test (next commit). */
+    @Test
+    void replaceMethodBodyParsesFullMethodBlocks(@TempDir Path dir) throws Exception {
+        Path dexPath = dir.resolve("fixture.dex");
+        Files.write(dexPath, DexIO.write(WriteOptions.defaultOptions()
+                        .withDexVersion(DexVersion.DEX035).withTargetApi(21).withTargetForArt(true),
+                buildFixture()));
+        Path opsPath = dir.resolve("ops.json");
+        String fullSmali = ".method public static foo()Ljava/lang/String;\n"
+                + "    .locals 1\n"
+                + "    const-string v0, \"new-body\"\n"
+                + "    return-object v0\n"
+                + ".end method";
+        Files.writeString(opsPath, Json.encode(List.of(
+                Json.obj("op", "replace-method-body", "class", "com.poc.B",
+                        "method", "foo", "smali", fullSmali))), StandardCharsets.UTF_8);
+        Map<String, Object> result = Commands.patch(dexPath.toString(), opsPath.toString(),
+                dir.resolve("p.dex").toString(), null, null, false);
+        assertEquals(1, matched(result), result.toString());
+        Map<String, Object> outline = Commands.outline(dir.resolve("p.dex").toString(),
+                "com.poc.B", null, null);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> methods = (List<Map<String, Object>>) outline.get("methods");
+        assertEquals(1, methods.size());
+        String text = new String(Files.readAllBytes(dir.resolve("p.dex")),
+                StandardCharsets.ISO_8859_1);
+        assertTrue(text.contains("new-body"), "the full block's body must land in the dex");
+    }
+
+    private static int matched(Map<String, Object> result) {
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> ops = (List<Map<String, Object>>) result.get("ops");
+        return ops == null ? -1 : ((Number) ops.get(0).get("matched")).intValue();
+    }
+
     @Test
     void renameRenamesDefinitionsAndCallSites(@TempDir Path dir) throws Exception {
         Path dexPath = dir.resolve("fixture.dex");
