@@ -70,11 +70,12 @@ public final class Main {
                      "smali": "<body fragment or full .method block; flags are preserved>"}
             """;
 
-    private record FlagSpec(String name, boolean takesValue) {
+    record FlagSpec(String name, boolean takesValue) {
     }
 
     /** The declared flags: exactly the ones Main reads today, plus --max-entry-mb (A1) and --args-file (A5). */
-    private static final List<FlagSpec> FLAGS = List.of(
+    // package-private for CliFlagsInventoryTest (the wrapper<jar> contract)
+    static final List<FlagSpec> FLAGS = List.of(
             new FlagSpec("api", true),
             new FlagSpec("era", true),
             new FlagSpec("limit", true),
