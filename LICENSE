@@ -27,3 +27,7 @@ SOFTWARE.
 This distribution bundles DexFile, Smali and AndroidMisc by Vladimir Kozelkov
 (https://github.com/vova7878), each under the MIT license (https://github.com/vova7878/DexFile).
 Their copyright notice is retained here per the license terms.
+
+The jar also bundles the ANTLR 4 runtime (`org.antlr:antlr4-runtime:4.13.2`),
+which is licensed under the BSD 3-Clause license, not MIT — its notice and
+license text are inside the jar at `META-INF/NOTICE.md`.
