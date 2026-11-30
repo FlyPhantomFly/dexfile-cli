@@ -2,6 +2,11 @@ package io.github.flyphantomfly.dexfilecli;
 
 import com.v7878.dex.DexIO;
 
+import java.io.FileDescriptor;
+import java.io.FileOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.InvalidPathException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -15,6 +20,13 @@ import java.util.Map;
  * 3 not-a-dex, 4 invalid-dex, 5 ambiguous-odex.
  */
 public final class Main {
+
+    static {
+        // A5: force UTF-8 output before anything prints (LC_ALL=C mangles
+        // non-ASCII otherwise; -Dstdout.encoding does not fix the args).
+        System.setOut(new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8));
+        System.setErr(new PrintStream(new FileOutputStream(FileDescriptor.err), true, StandardCharsets.UTF_8));
+    }
 
     private static final String USAGE = """
             usage:
@@ -38,6 +50,7 @@ public final class Main {
               --class NAME                outline class filter (dotted)
               --max-issues N              validate issue cap; must be >= 1
               --max-entry-mb N            extract per-entry size cap in MiB (default 256; 0 disables)
+              --args-file FILE            UTF-8 JSON array of args replacing the argument list
               --scan                      info: walk instruction bodies (odex/ambiguity report)
               --classes                   info: list classes
               --allow-ambiguous-odex      proceed past era-ambiguous odex opcodes
@@ -71,6 +84,7 @@ public final class Main {
             new FlagSpec("class", true),
             new FlagSpec("max-issues", true),
             new FlagSpec("max-entry-mb", true),
+            new FlagSpec("args-file", true),
             new FlagSpec("classes", false),
             new FlagSpec("scan", false),
             new FlagSpec("allow-ambiguous-odex", false),
@@ -95,6 +109,18 @@ public final class Main {
             System.out.println(Json.encode(Json.obj("error", String.valueOf(e.getMessage()),
                     "kind", "ambiguous_odex")));
             exit = 5;
+        } catch (InvalidPathException e) {
+            // A5: non-ASCII paths under a C locale cannot be encoded by the JDK's
+            // sun.jnu.encoding; --args-file carries non-ASCII ARGS, but file paths
+            // themselves stay at the mercy of the launcher. Say so and exit 2.
+            System.err.println("path-encoding: " + e.getMessage());
+            System.out.println(Json.encode(Json.obj("error",
+                    "a path cannot be encoded under this locale ("
+                            + System.getProperty("sun.jnu.encoding") + "): run under a UTF-8 "
+                            + "locale (e.g. LC_ALL=C.UTF-8); --args-file fixes arguments, "
+                            + "not file paths",
+                    "kind", "usage")));
+            exit = 2;
         } catch (Commands.UsageException e) {
             System.err.println("usage: " + e.getMessage());
             System.out.println(Json.encode(Json.obj("error", String.valueOf(e.getMessage()),
@@ -113,8 +139,10 @@ public final class Main {
         System.exit(exit);
     }
 
-    private static int run(String[] args) {
-
+    // package-private for the CLI-behavior tests (CliBehaviorTest); main()
+    // remains the only production caller
+    static int run(String[] rawArgs) {
+        String[] args = resolveArgsFile(rawArgs);
         if (args.length == 0) {
             System.err.print(USAGE);
             System.out.println(Json.encode(Json.obj("error", "no subcommand", "kind", "usage",
@@ -221,6 +249,50 @@ public final class Main {
         }
         System.out.println(Json.encode(out));
         return 0;
+    }
+
+    /**
+     * A5: when --args-file is present, the file's UTF-8 JSON array of strings
+     * replaces the argument list entirely (the launcher's decoding is beyond
+     * repair under a C locale; the file path itself must be ASCII).
+     */
+    private static String[] resolveArgsFile(String[] args) {
+        for (int i = 0; i < args.length; i++) {
+            if (args[i].startsWith("--args-file")) {
+                String value;
+                int eq = args[i].indexOf('=');
+                if (eq > 0) {
+                    value = args[i].substring(eq + 1);
+                } else if (i + 1 < args.length && !args[i + 1].startsWith("--")) {
+                    value = args[i + 1];
+                } else {
+                    throw new Commands.UsageException("--args-file expects a file path");
+                }
+                String content;
+                try {
+                    content = java.nio.file.Files.readString(java.nio.file.Path.of(value),
+                            StandardCharsets.UTF_8);
+                } catch (java.io.IOException e) {
+                    throw new Commands.UsageException("cannot read --args-file '" + value
+                            + "': " + e.getMessage());
+                }
+                Object parsed = Json.parse(content);
+                if (!(parsed instanceof List<?> list) || list.isEmpty()) {
+                    throw new Commands.UsageException("--args-file must contain a non-empty "
+                            + "JSON array of strings");
+                }
+                String[] out = new String[list.size()];
+                for (int j = 0; j < list.size(); j++) {
+                    if (!(list.get(j) instanceof String s)) {
+                        throw new Commands.UsageException("--args-file element " + j
+                                + " is not a string");
+                    }
+                    out[j] = s;
+                }
+                return out;
+            }
+        }
+        return args;
     }
 
     private static FlagSpec lookup(String name) {
