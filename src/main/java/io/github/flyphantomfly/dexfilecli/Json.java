@@ -101,9 +101,18 @@ public final class Json {
 
     // ── parsing ───────────────────────────────────────────────────────────
 
+    /**
+     * C5: nesting cap — a 200k-deep "nested array" input used to recurse
+     * until StackOverflowError escaped the CLI's catch(Exception) and died
+     * with NO JSON on stdout at all (reproduced: rc=1, empty output). The
+     * parser now fails fast with a plain error, which the CLI reports as
+     * {error, kind:"unexpected"} exit 1 like any other parse failure.
+     */
+    private static final int MAX_NESTING_DEPTH = 512;
+
     public static Object parse(String text) {
         Parser p = new Parser(text);
-        Object value = p.parseValue();
+        Object value = p.parseValue(0);
         p.skipWs();
         if (!p.atEnd()) {
             throw p.fail("trailing content after JSON value");
@@ -147,15 +156,18 @@ public final class Json {
             }
         }
 
-        Object parseValue() {
+        Object parseValue(int depth) {
+            if (depth > MAX_NESTING_DEPTH) {
+                throw fail("JSON nesting too deep (limit " + MAX_NESTING_DEPTH + ")");
+            }
             skipWs();
             if (atEnd()) {
                 throw fail("unexpected end of input");
             }
             char c = text.charAt(pos);
             return switch (c) {
-                case '{' -> parseObj();
-                case '[' -> parseArr();
+                case '{' -> parseObj(depth);
+                case '[' -> parseArr(depth);
                 case '"' -> parseString();
                 case 't' -> parseLiteral("true", Boolean.TRUE);
                 case 'f' -> parseLiteral("false", Boolean.FALSE);
@@ -172,7 +184,7 @@ public final class Json {
             return value;
         }
 
-        private Map<String, Object> parseObj() {
+        private Map<String, Object> parseObj(int depth) {
             pos++; // {
             Map<String, Object> map = new LinkedHashMap<>();
             skipWs();
@@ -191,7 +203,7 @@ public final class Json {
                     throw fail("expected ':'");
                 }
                 pos++;
-                map.put(key, parseValue());
+                map.put(key, parseValue(depth + 1));
                 skipWs();
                 char c = peek();
                 if (c == ',') {
@@ -205,7 +217,7 @@ public final class Json {
             }
         }
 
-        private List<Object> parseArr() {
+        private List<Object> parseArr(int depth) {
             pos++; // [
             List<Object> list = new ArrayList<>();
             skipWs();
@@ -214,7 +226,7 @@ public final class Json {
                 return list;
             }
             while (true) {
-                list.add(parseValue());
+                list.add(parseValue(depth + 1));
                 skipWs();
                 char c = peek();
                 if (c == ',') {
@@ -243,6 +255,9 @@ public final class Json {
                     return sb.toString();
                 }
                 if (c == '\\') {
+                    if (atEnd()) {
+                        throw fail("unterminated escape (trailing backslash)");
+                    }
                     char esc = text.charAt(pos++);
                     switch (esc) {
                         case '"' -> sb.append('"');
