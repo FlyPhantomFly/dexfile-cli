@@ -275,10 +275,21 @@ final class Commands {
         }
         // found while probing the merge guard (C4): --era dalvik clamps the api
         // to 20, which cdex (minApi 28) and DEX041+ containers (minApi 35)
-        // reject with a raw IllegalArgumentException — surface it as usage
+        // reject with a raw IllegalArgumentException — surface it as usage.
+        // M4 finding: the message blamed --era dalvik even when the caller
+        // pinned a low --api (e.g. convert --to 037 --api 21) — name the
+        // actual cause.
         if (target.getMinApi() > api) {
-            throw new UsageException("--era dalvik cannot write " + target.name()
-                    + " (requires api >= " + target.getMinApi() + ", capped at " + api + ")"
+            String cause;
+            if (era != null && era.equals("dalvik")) {
+                cause = "--era dalvik capped the api at " + api;
+            } else if (apiOverride != null) {
+                cause = "--api " + apiOverride + " is below the target's minimum";
+            } else {
+                cause = "the target requires api >= " + target.getMinApi();
+            }
+            throw new UsageException("cannot write " + target.name() + ": " + cause
+                    + " (requires api >= " + target.getMinApi() + ")"
                     + (target.isDexContainer() ? " — drop --era, or convert to a flat version first" : ""));
         }
         // odex instructions are written verbatim: the runtime accepts them in any

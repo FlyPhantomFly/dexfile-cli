@@ -120,6 +120,24 @@ class MergeGuardTest {
         assertTrue(String.valueOf(container.getMessage()).contains("DEX041"));
     }
 
+    /** M4 finding: a low --api below the target's minimum names the api as
+     * the cause — the old message blamed --era dalvik even when the caller
+     * pinned --api 21 with convert --to 037. */
+    @Test
+    void lowApiBelowTargetMinimumNamesTheRealCause(@TempDir Path dir) throws Exception {
+        Path input = dir.resolve("in.dex");
+        Files.write(input, DexIO.write(WriteOptions.defaultOptions()
+                        .withDexVersion(DexVersion.DEX035).withTargetApi(21).withTargetForArt(true),
+                PatchOpsTest.trivialDex()));
+        Commands.UsageException e = assertThrows(Commands.UsageException.class,
+                () -> Commands.convert(input.toString(), "037",
+                        dir.resolve("out.dex").toString(), 21, null, false));
+        String message = String.valueOf(e.getMessage());
+        assertTrue(message.contains("cannot write DEX037"), message);
+        assertTrue(message.contains("--api 21 is below the target's minimum"), message);
+        assertFalse(message.contains("--era dalvik"), message);
+    }
+
     /** D2: two inputs defining the same class are refused (usage), naming
      * both files. */
     @Test
