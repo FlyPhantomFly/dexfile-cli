@@ -117,7 +117,7 @@ public final class Main {
 
         if (args.length == 0) {
             System.err.print(USAGE);
-            System.out.println(Json.encode(Json.obj("error", "no subcommand",
+            System.out.println(Json.encode(Json.obj("error", "no subcommand", "kind", "usage",
                     "usage", USAGE_LINES())));
             return 2;
         }
@@ -215,7 +215,7 @@ public final class Main {
             default -> {
                 System.err.print(USAGE);
                 System.out.println(Json.encode(Json.obj("error", "unknown subcommand '" + cmd + "'",
-                        "usage", USAGE_LINES())));
+                        "kind", "usage", "usage", USAGE_LINES())));
                 return 2;
             }
         }
