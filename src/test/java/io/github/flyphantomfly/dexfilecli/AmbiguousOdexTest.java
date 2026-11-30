@@ -176,8 +176,9 @@ class AmbiguousOdexTest {
     // (e) non-ambiguous odex content behaves exactly as before: invoke-direct-empty
     //     (byte 0xf0 IS ambiguous, so use a genuinely non-ambiguous odex op —
     //      verified: IGET_QUICK at 0xe3 is ambiguous too; RETURN_VOID_NO_BARRIER at
-    //      0x73 is ambiguous; every odex op for DEX035 lands in the 22-byte set, so
-    //      the "non-ambiguous" case is exercised by the same-era allowance instead:
+    //      0x73 is ambiguous; 9 of the 55 odex-only opcodes for DEX035 land in
+    //      the 28-byte union set (22 classic + 6 lambda-window) — the
+    //      "non-ambiguous" case is exercised by the same-era allowance instead:
     //      era-matched read+write of an odex-bearing dex proceeds without refusal)
     @Test
     void sameEraAmbiguousContentStillConverts(@TempDir Path dir) throws Exception {

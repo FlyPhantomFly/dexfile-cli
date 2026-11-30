@@ -566,6 +566,12 @@ final class Commands {
      */
     private static void writeDex(String path, WriteOptions opts, Dex dex, DexVersion version,
                                  List<String> ambiguousOps, List<Integer> ambiguousBytes) {
+        writeDex(path, opts, dex, version, ambiguousOps, ambiguousBytes, null);
+    }
+
+    private static void writeDex(String path, WriteOptions opts, Dex dex, DexVersion version,
+                                 List<String> ambiguousOps, List<Integer> ambiguousBytes,
+                                 String command) {
         byte[] out;
         try {
             out = DexIO.write(opts, dex);
@@ -580,13 +586,15 @@ final class Commands {
                 if (ambiguousOps.contains(op)) {
                     extra = " This opcode's byte (" + hexBytes(new ArrayList<>(ambiguousBytes))
                             + ") is era-ambiguous — the model may have been decoded under the "
-                            + "wrong runtime era; pin --era to the file's runtime or use a "
-                            + "matching --to.";
+                            + "wrong runtime era; pin --era to the file's runtime.";
                 }
+                // A7: only convert carries --to — the hint must fit each command
+                String hint = "convert".equals(command)
+                        ? "try another --to (e.g. dalvik-era odex like invoke-direct-empty needs "
+                          + "--to 035; the write target uses the version's own minimum api)."
+                        : "pin --api/--era to match the file's runtime era.";
                 throw new DexIO.InvalidDexFile("cannot write opcode " + op + " into the chosen "
-                        + "target — era-specific instructions pin the targetApi range, so try "
-                        + "another --to (e.g. dalvik-era odex like invoke-direct-empty needs "
-                        + "--to 035; the write target uses the version's own minimum api)." + extra);
+                        + "target — era-specific instructions pin the targetApi range. " + hint + extra);
             }
             throw e;
         }
@@ -926,7 +934,7 @@ final class Commands {
             OdexScan scan = scanModel(rr.dex, rr.version, rr.api, era);
             boolean overridden = guardAmbiguousWrite(scan, wo, allowAmbiguous, "convert");
             writeDex(path, wo.opts(), toModernIfNeeded(rr.version, rr.dex), rr.version,
-                    scan.ambiguousOps(), scan.ambiguousBytes());
+                    scan.ambiguousOps(), scan.ambiguousBytes(), "convert");
             Map<String, Object> entry = Json.obj("path", path, "from", rr.version.name(), "to", target.name(),
                     "classes", rr.cache.getClasses().size(), "detected", rr.detected);
             attachScan(entry, scan, overridden);
@@ -1044,12 +1052,12 @@ final class Commands {
         for (int i = 0; i < parts.size(); i++) {
             String path = Path.of(dir, stem + ".part" + i + ".dex").toString();
             writeDex(path, wo.opts(), parts.get(i), rr.version,
-                    scan.ambiguousOps(), scan.ambiguousBytes());
+                    scan.ambiguousOps(), scan.ambiguousBytes(), "split");
             written.add(Json.obj("path", path, "classes", parts.get(i).getClasses().size()));
         }
         Map<String, Object> out = Json.obj("input", input, "out_dir", dir, "total_classes", rr.cache.getClasses().size(),
                 "parts", written, "part_count", parts.size(),
-                "note", "DexBalancer decides the shard count (64K-reference limit); --parts is advisory only");
+                "note", "DexBalancer decides the shard count (64K-reference limit)");
         attachScan(out, scan, overridden);
         return out;
     }
@@ -1294,7 +1302,7 @@ final class Commands {
         String path = outPath != null ? outPath : defaultOut(inputs.get(0), ".merged.dex");
         try {
             writeDex(path, wo.opts(), Dex.of(classes), target,
-                    agg.ambiguousOps(), agg.ambiguousBytes());
+                    agg.ambiguousOps(), agg.ambiguousBytes(), "merge");
         } catch (IllegalStateException e) {
             String message = String.valueOf(e.getMessage());
             if (message.contains("should not exceed limit")) {
@@ -1384,7 +1392,7 @@ final class Commands {
         OdexScan scan = scanModel(rr.dex, rr.version, rr.api, era);
         boolean overridden = guardAmbiguousWrite(scan, wo, allowAmbiguous, "patch");
         writeDex(path, wo.opts(), patched, rr.version,
-                scan.ambiguousOps(), scan.ambiguousBytes());
+                scan.ambiguousOps(), scan.ambiguousBytes(), "patch");
 
         List<Object> opResults = new ArrayList<>();
         for (Map<String, Object> op : ops) {
