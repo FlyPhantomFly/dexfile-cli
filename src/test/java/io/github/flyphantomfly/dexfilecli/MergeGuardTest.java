@@ -4,6 +4,12 @@ import com.v7878.dex.AccessFlag;
 import com.v7878.dex.DexIO;
 import com.v7878.dex.DexVersion;
 import com.v7878.dex.WriteOptions;
+import com.v7878.dex.builder.ClassBuilder;
+import com.v7878.dex.builder.CodeBuilder;
+import com.v7878.dex.immutable.Dex;
+import com.v7878.dex.immutable.MethodId;
+import com.v7878.dex.immutable.ProtoId;
+import com.v7878.dex.immutable.TypeId;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -112,5 +118,74 @@ class MergeGuardTest {
                 () -> Commands.convert(input.toString(), "041",
                         dir.resolve("out.dex").toString(), null, "dalvik", false));
         assertTrue(String.valueOf(container.getMessage()).contains("DEX041"));
+    }
+
+    /** D2: two inputs defining the same class are refused (usage), naming
+     * both files. */
+    @Test
+    void mergeRefusesDuplicateClasses(@TempDir Path dir) throws Exception {
+        Path a = dir.resolve("a.dex");
+        Files.write(a, DexIO.write(WriteOptions.defaultOptions()
+                        .withDexVersion(DexVersion.DEX035).withTargetApi(21).withTargetForArt(true),
+                PatchOpsTest.trivialDex()));
+        Path b = dir.resolve("b.dex");
+        Files.write(b, Files.readAllBytes(a));
+        Commands.UsageException e = assertThrows(Commands.UsageException.class,
+                () -> Commands.merge(List.of(a.toString(), b.toString()),
+                        dir.resolve("m.dex").toString(), null, null, false, false));
+        assertTrue(String.valueOf(e.getMessage()).contains("duplicate class"), e.getMessage());
+        assertTrue(String.valueOf(e.getMessage()).contains("com.poc.T"), e.getMessage());
+    }
+
+    /** D2: the 64K-limit write failure is an honest usage error naming the
+     * section and the split path (observed live first: two 40k-distinct-
+     * method-ref classes merge into 80004 method refs > 65534; before the
+     * N4 fix the same shape leaked a raw IllegalStateException from the
+     * assemble path too). */
+    @Test
+    void merge64KFailureNamesTheSectionAndTheSplitPath(@TempDir Path dir) throws Exception {
+        Path half = dir.resolve("half.dex");
+        Files.write(half, DexIO.write(WriteOptions.defaultOptions()
+                .withDexVersion(DexVersion.DEX035).withTargetApi(21).withTargetForArt(true),
+                halfDex("com.big.A", "A")));
+        Path other = dir.resolve("other.dex");
+        Files.write(other, DexIO.write(WriteOptions.defaultOptions()
+                .withDexVersion(DexVersion.DEX035).withTargetApi(21).withTargetForArt(true),
+                halfDex("com.big.B", "B")));
+        Commands.UsageException e = assertThrows(Commands.UsageException.class,
+                () -> Commands.merge(List.of(half.toString(), other.toString()),
+                        dir.resolve("m.dex").toString(), null, null, false, false));
+        String message = String.valueOf(e.getMessage());
+        assertTrue(message.contains("64K section limit"), message);
+        assertTrue(message.contains("split the classes across dex files first"), message);
+        // sanity: one half + a tiny class stays under the limit and merges
+        Path tiny = dir.resolve("tiny.dex");
+        Files.write(tiny, DexIO.write(WriteOptions.defaultOptions()
+                .withDexVersion(DexVersion.DEX035).withTargetApi(21).withTargetForArt(true),
+                PatchOpsTest.trivialDex()));
+        assertDoesNotThrow(() -> Commands.merge(List.of(half.toString(), tiny.toString()),
+                dir.resolve("n.dex").toString(), null, null, false, false));
+    }
+
+    /** One class with 40k invoke-static calls to distinct methods — under
+     * the 64K method-ref limit alone (40003). refPrefix keeps the two
+     * halves' refs DISTINCT so the merge really crosses 64K. */
+    static Dex halfDex(String className, String refPrefix) {
+        MethodId[] refs = new MethodId[40_000];
+        for (int i = 0; i < refs.length; i++) {
+            refs[i] = MethodId.of(TypeId.of("Lcom/other/" + refPrefix + i + ";"), "m" + i,
+                    ProtoId.of(TypeId.V));
+        }
+        return Dex.of(ClassBuilder.build(TypeId.of("L" + className.replace('.', '/') + ";"),
+                cb -> cb.withFlags(AccessFlag.PUBLIC)
+                        .withSuperclass(TypeId.OBJECT)
+                        .withMethodBody("call", ProtoId.of(TypeId.V),
+                                AccessFlag.PUBLIC.value() | AccessFlag.STATIC.value(), 1,
+                                code -> {
+                                    for (MethodId ref : refs) {
+                                        code.invoke(CodeBuilder.InvokeKind.STATIC, ref, 0);
+                                    }
+                                    code.return_void();
+                                })));
     }
 }
