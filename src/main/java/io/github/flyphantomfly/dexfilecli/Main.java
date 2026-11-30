@@ -5,20 +5,21 @@ import com.v7878.dex.DexIO;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
  * dexfile-cli — read, convert, patch, assemble and split dex files through
  * the com.v7878.dex (DexFile) model. One JSON object per invocation on
  * stdout; logs on stderr; exit codes: 0 ok, 1 unexpected error, 2 usage,
- * 3 not-a-dex, 4 invalid-dex.
+ * 3 not-a-dex, 4 invalid-dex, 5 ambiguous-odex.
  */
 public final class Main {
 
     private static final String USAGE = """
             usage:
               dexfile-cli info <dex|container|vdex> [--api N] [--classes] [--limit N]
-              dexfile-cli extract <apk|dex|vdex> [--out DIR] [--api N]
+              dexfile-cli extract <apk|dex|vdex> [--out DIR] [--api N] [--max-entry-mb N]
               dexfile-cli convert <in> --to 035|036|037|038|039|040|041|cdex001 [--out PATH] [--api N]
               dexfile-cli patch <dex> --ops <ops.json> [--out PATH] [--api N]
               dexfile-cli assemble <smali_file> [--out PATH] [--api N]
@@ -28,22 +29,52 @@ public final class Main {
               dexfile-cli merge <dex...> [--out PATH] [--api N] [--allow-cdex]
 
             global flags (usable on any subcommand):
-              --api N                     pin the target-API interpretation (read + write)
+              --api N                     pin the target-API interpretation (read + write); must be >= 1
               --era dalvik|art            pin the runtime era on read + write
+              --limit N                   info --classes listing cap; must be >= 0
+              --out DIR|PATH              output location
+              --to VERSION                convert target version
+              --ops FILE                  patch ops file
+              --class NAME                outline class filter (dotted)
+              --max-issues N              validate issue cap; must be >= 1
+              --max-entry-mb N            extract per-entry size cap in MiB (default 256; 0 disables)
               --scan                      info: walk instruction bodies (odex/ambiguity report)
+              --classes                   info: list classes
               --allow-ambiguous-odex      proceed past era-ambiguous odex opcodes
                                           (convert/patch/merge/split; warning in the JSON)
+              --allow-cdex                merge: write cdex output
 
+            flags accept --flag value or --flag=value; a value flag with no value, and any
+            unknown flag, is a usage error (exit 2).
             ops file: a JSON array of operations:
               {"op": "replace-const-string", "old": "...", "new": "..."}
               {"op": "rename", "target": "class|method|field", "class": "a.b.C",
-                     "name": "foo", "new_name": "bar"}
+                     ["name": "foo"], "new_name": "bar"}
               {"op": "retarget-invoke", "class": "a.b.C", "name": "foo", "to_class": "x.y.Z"}
               {"op": "flip-flags", "class": "a.b.C", ["method": "m" | "field": "f"],
                      "set": ["STATIC"], "clear": ["FINAL"]}
               {"op": "replace-method-body", "class": "a.b.C", "method": "m",
                      "smali": "<method smali text>"}
             """;
+
+    private record FlagSpec(String name, boolean takesValue) {
+    }
+
+    /** The declared flags: exactly the ones Main reads today, plus --max-entry-mb (A1) and --args-file (A5). */
+    private static final List<FlagSpec> FLAGS = List.of(
+            new FlagSpec("api", true),
+            new FlagSpec("era", true),
+            new FlagSpec("limit", true),
+            new FlagSpec("out", true),
+            new FlagSpec("to", true),
+            new FlagSpec("ops", true),
+            new FlagSpec("class", true),
+            new FlagSpec("max-issues", true),
+            new FlagSpec("max-entry-mb", true),
+            new FlagSpec("classes", false),
+            new FlagSpec("scan", false),
+            new FlagSpec("allow-ambiguous-odex", false),
+            new FlagSpec("allow-cdex", false));
 
     public static void main(String[] args) {
         int exit;
@@ -69,7 +100,11 @@ public final class Main {
             System.out.println(Json.encode(Json.obj("error", String.valueOf(e.getMessage()),
                     "kind", "usage")));
             exit = 2;
-        } catch (Exception e) {
+        } catch (Throwable e) {
+            // C5: Errors must not escape with no JSON on stdout — a deeply
+            // nested JSON input used to die as a bare StackOverflowError (rc 1,
+            // empty output). Json.parse now caps nesting itself, but any other
+            // Error still lands here with the same machine-readable shape.
             System.err.println("error: " + e);
             System.out.println(Json.encode(Json.obj("error", String.valueOf(e),
                     "kind", "unexpected")));
@@ -79,9 +114,11 @@ public final class Main {
     }
 
     private static int run(String[] args) {
+
         if (args.length == 0) {
             System.err.print(USAGE);
-            System.out.println(Json.encode(Json.obj("error", "no subcommand", "usage", USAGE_LINES())));
+            System.out.println(Json.encode(Json.obj("error", "no subcommand",
+                    "usage", USAGE_LINES())));
             return 2;
         }
         String cmd = args[0];
@@ -89,24 +126,47 @@ public final class Main {
         List<String> positional = new ArrayList<>();
         for (int i = 1; i < args.length; i++) {
             if (args[i].startsWith("--")) {
-                String key = args[i].substring(2);
-                if (i + 1 < args.length && !args[i + 1].startsWith("--")) {
-                    flags.put(key, args[++i]);
+                String token = args[i].substring(2);
+                String key;
+                String value = null;
+                int eq = token.indexOf('=');
+                if (eq > 0) { // --flag=value is accepted and documented
+                    key = token.substring(0, eq);
+                    value = token.substring(eq + 1);
                 } else {
+                    key = token;
+                }
+                FlagSpec spec = lookup(key);
+                if (spec == null) {
+                    throw new Commands.UsageException("unknown flag '--" + key + "'");
+                }
+                if (spec.takesValue()) {
+                    if (value == null) {
+                        if (i + 1 >= args.length || args[i + 1].startsWith("--")) {
+                            throw new Commands.UsageException("--" + key + " expects a value");
+                        }
+                        value = args[++i];
+                    }
+                    flags.put(key, value);
+                } else {
+                    if (value != null) {
+                        throw new Commands.UsageException("--" + key + " takes no value");
+                    }
                     flags.put(key, "true");
                 }
             } else {
                 positional.add(args[i]);
             }
         }
-        Integer api = intFlag(flags, "api");
+        Integer api = intFlag(flags, "api", 1);
         String era = flags.get("era");
         if (era != null && !era.equals("dalvik") && !era.equals("art")) {
             throw new Commands.UsageException("--era expects 'dalvik' or 'art', got '" + era + "'");
         }
         boolean allowAmbiguous = flags.containsKey("allow-ambiguous-odex");
         boolean scan = flags.containsKey("scan");
-        Integer limit = intFlag(flags, "limit");
+        Integer limit = intFlag(flags, "limit", 0);
+        Integer maxEntryMb = intFlag(flags, "max-entry-mb", 0);
 
         Map<String, Object> out;
         switch (cmd) {
@@ -118,7 +178,6 @@ public final class Main {
             }
             case "extract" -> {
                 require(positional.size() == 1, "extract needs exactly one input file");
-                Integer maxEntryMb = intFlag(flags, "max-entry-mb");
                 out = Commands.extract(positional.get(0), flags.get("out"), api, era, maxEntryMb);
             }
             case "convert" -> {
@@ -146,7 +205,7 @@ public final class Main {
             }
             case "validate" -> {
                 require(positional.size() == 1, "validate needs exactly one dex file");
-                out = Commands.validate(positional.get(0), api, intFlag(flags, "max-issues"), era);
+                out = Commands.validate(positional.get(0), api, intFlag(flags, "max-issues", 1), era);
             }
             case "merge" -> {
                 require(positional.size() >= 2, "merge needs at least two dex files");
@@ -164,22 +223,37 @@ public final class Main {
         return 0;
     }
 
+    private static FlagSpec lookup(String name) {
+        for (FlagSpec spec : FLAGS) {
+            if (spec.name().equals(name)) {
+                return spec;
+            }
+        }
+        return null;
+    }
+
     private static void require(boolean ok, String message) {
         if (!ok) {
             throw new Commands.UsageException(message);
         }
     }
 
-    private static Integer intFlag(Map<String, String> flags, String key) {
+    /** A3: no "true" sentinel; non-integer and below-min values are usage errors. */
+    private static Integer intFlag(Map<String, String> flags, String key, int min) {
         String raw = flags.get(key);
-        if (raw == null || raw.equals("true")) {
+        if (raw == null) {
             return null;
         }
+        int value;
         try {
-            return Integer.parseInt(raw);
+            value = Integer.parseInt(raw);
         } catch (NumberFormatException e) {
             throw new Commands.UsageException("--" + key + " expects an integer, got '" + raw + "'");
         }
+        if (value < min) {
+            throw new Commands.UsageException("--" + key + " must be >= " + min + ", got " + value);
+        }
+        return value;
     }
 
     private static String USAGE_LINES() {
