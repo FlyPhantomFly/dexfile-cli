@@ -163,6 +163,43 @@ class PatchOpsTest {
         assertTrue(text.contains("new-body"), "the full block's body must land in the dex");
     }
 
+    /** N3 regression: the original access flags are preserved when the body
+     * is replaced (at the N2 commit a bare fragment replaced 'public static'
+     * with the synthetic frame's 'public synthetic', silently breaking static
+     * call sites). Both the bare-fragment and the full-method form must keep
+     * the method's own flags; changing flags is flip-flags' job. */
+    @Test
+    void replaceMethodBodyKeepsAccessFlags(@TempDir Path dir) throws Exception {
+        Path dexPath = dir.resolve("fixture.dex");
+        Files.write(dexPath, DexIO.write(WriteOptions.defaultOptions()
+                        .withDexVersion(DexVersion.DEX035).withTargetApi(21).withTargetForArt(true),
+                buildFixture()));
+        String fullSmali = ".method public static foo()Ljava/lang/String;\n"
+                + "    .locals 1\n"
+                + "    const-string v0, \"new-body\"\n"
+                + "    return-object v0\n"
+                + ".end method";
+        String bareSmali = ".locals 1\nconst-string v0, \"new-body\"\nreturn-object v0";
+        for (String[] form : List.of(new String[]{"bare", bareSmali}, new String[]{"full", fullSmali})) {
+            Path opsPath = dir.resolve(form[0] + ".json");
+            Files.writeString(opsPath, Json.encode(List.of(
+                    Json.obj("op", "replace-method-body", "class", "com.poc.B",
+                            "method", "foo", "smali", form[1]))), StandardCharsets.UTF_8);
+            Path out = dir.resolve(form[0] + ".dex");
+            Map<String, Object> result = Commands.patch(dexPath.toString(), opsPath.toString(),
+                    out.toString(), null, null, false);
+            assertEquals(1, matched(result), result.toString());
+            Map<String, Object> outline = Commands.outline(out.toString(),
+                    "com.poc.B", null, null);
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> methods = (List<Map<String, Object>>) outline.get("methods");
+            assertEquals("public static", methods.get(0).get("flags"),
+                    form[0] + ": the original access flags must be preserved");
+            String text = new String(Files.readAllBytes(out), StandardCharsets.ISO_8859_1);
+            assertTrue(text.contains("new-body"), form[0] + ": the new body is in the dex");
+        }
+    }
+
     private static int matched(Map<String, Object> result) {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> ops = (List<Map<String, Object>>) result.get("ops");

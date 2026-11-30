@@ -1761,8 +1761,14 @@ final class Commands {
                                     + body + "\n.end method";
                         }
                         MethodDef parsed = SmaliIO.parseMethod(body);
+                        // N3: the frame's access flags are scaffolding — the
+                        // ORIGINAL access flags are preserved (reproduced: a bare
+                        // fragment replaced 'public static' with 'public
+                        // synthetic', silently breaking static call sites).
+                        // Changing flags is flip-flags' job; hidden-API flags
+                        // were already preserved (the smali cannot express them).
                         result = MethodDef.unchecked(parsed.getName(), parsed.getReturnType(),
-                                parsed.getParameters(), parsed.getAccessFlags(),
+                                parsed.getParameters(), value.getAccessFlags(),
                                 value.getHiddenApiFlags(), parsed.getImplementation(),
                                 parsed.getAnnotations());
                         bump("replace-method-body");

@@ -137,8 +137,10 @@ Worth knowing:
 * `flip-flags` takes standard flag names (`PUBLIC`, `STATIC`, `NATIVE`, …) or `0x…` hex
   values, with `set` and `clear` lists; at class level when you give neither `method` nor
   `field`. Making a method non-`NATIVE` and replacing its body is a common pair.
-* `replace-method-body` parses method-level smali (`SmaliIO.parseMethod`) — hidden-API flags
-  survive the swap because the smali text can't express them.
+* `replace-method-body` accepts a bare body fragment or a full `.method … .end method`
+  block (`SmaliIO.parseMethod`). Only the code is replaced: the method's access flags and
+  hidden-API flags survive the swap (the smali text cannot express them; use `flip-flags`
+  to change flags).
 * On a cdex input, `patch` re-writes to DEX037, not 035 — cdex doesn't record the dex
   version it was converted from (just a one-bit flags field: 0 = the source was a 035,
   1 = later), and dex037 (introduced in API 24) covers the cdex era with room to spare.
