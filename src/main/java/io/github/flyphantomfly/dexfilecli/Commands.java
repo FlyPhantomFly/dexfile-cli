@@ -273,6 +273,14 @@ final class Commands {
         } else {
             art = api > 20;
         }
+        // found while probing the merge guard (C4): --era dalvik clamps the api
+        // to 20, which cdex (minApi 28) and DEX041+ containers (minApi 35)
+        // reject with a raw IllegalArgumentException — surface it as usage
+        if (target.getMinApi() > api) {
+            throw new UsageException("--era dalvik cannot write " + target.name()
+                    + " (requires api >= " + target.getMinApi() + ", capped at " + api + ")"
+                    + (target.isDexContainer() ? " — drop --era, or convert to a flat version first" : ""));
+        }
         // odex instructions are written verbatim: the runtime accepts them in any
         // dex version it supports (23 <= api <= 30 covers the quickened set).
         WriteOptions opts = WriteOptions.defaultOptions()

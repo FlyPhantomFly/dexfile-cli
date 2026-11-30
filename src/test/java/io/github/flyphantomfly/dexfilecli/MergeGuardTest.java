@@ -1,5 +1,9 @@
 package io.github.flyphantomfly.dexfilecli;
 
+import com.v7878.dex.AccessFlag;
+import com.v7878.dex.DexIO;
+import com.v7878.dex.DexVersion;
+import com.v7878.dex.WriteOptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -81,5 +85,32 @@ class MergeGuardTest {
         assertThrows(Commands.AmbiguousOdexException.class, () -> Commands.merge(
                 List.of(plainDex.toString(), odexDex.toString()),
                 dir.resolve("mC.dex").toString(), null, null, false, false));
+    }
+
+    /**
+     * Found while probing the C4 merge pair: --era dalvik clamps the write
+     * api to 20, which cdex (minApi 28) and DEX041 containers (minApi 35)
+     * reject with a raw IllegalArgumentException ("Target api(20) is less
+     * than required(28) for CDEX001", kind=unexpected exit 1). The
+     * combination must be a usage error before any dex is touched.
+     */
+    @Test
+    void eraDalvikCannotWriteHighMinimumVersions(@TempDir Path dir) throws Exception {
+        Commands.UsageException cdex = assertThrows(Commands.UsageException.class,
+                () -> Commands.merge(
+                        List.of(dir.resolve("a.dex").toString(), dir.resolve("b.dex").toString()),
+                        dir.resolve("m.dex").toString(), null, "dalvik", false, true));
+        assertTrue(String.valueOf(cdex.getMessage()).contains("CDEX001"));
+
+        // convert computes its write options AFTER reading the input — the
+        // input must be a real dex for the era guard to fire
+        Path input = dir.resolve("in.dex");
+        Files.write(input, DexIO.write(WriteOptions.defaultOptions()
+                        .withDexVersion(DexVersion.DEX035).withTargetApi(21).withTargetForArt(true),
+                PatchOpsTest.trivialDex()));
+        Commands.UsageException container = assertThrows(Commands.UsageException.class,
+                () -> Commands.convert(input.toString(), "041",
+                        dir.resolve("out.dex").toString(), null, "dalvik", false));
+        assertTrue(String.valueOf(container.getMessage()).contains("DEX041"));
     }
 }

@@ -59,6 +59,16 @@ class PatchOpsTest {
         return Dex.of(a, b);
     }
 
+    /** A one-class dex used as generic valid input by other tests. */
+    static com.v7878.dex.immutable.Dex trivialDex() {
+        return Dex.of(ClassBuilder.build(TypeId.of("Lcom/poc/T;"), cb -> cb
+                .withFlags(AccessFlag.PUBLIC)
+                .withSuperclass(TypeId.OBJECT)
+                .withMethodBody("hi", ProtoId.of(TypeId.V),
+                        AccessFlag.PUBLIC.value() | AccessFlag.STATIC.value(), 0,
+                        CodeBuilder::return_void)));
+    }
+
     @Test
     void renameRenamesDefinitionsAndCallSites(@TempDir Path dir) throws Exception {
         Path dexPath = dir.resolve("fixture.dex");
