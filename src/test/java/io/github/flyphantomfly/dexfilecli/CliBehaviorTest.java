@@ -175,6 +175,28 @@ class CliBehaviorTest {
         assertEquals("DEX035", ((Map<?, ?>) info.get("info")).get("version"));
     }
 
+    @Test
+    void convertContainerRoundTripsThroughTheSharedWriter(@TempDir Path dir) throws Exception {
+        // A6-convert-container: a 041 container converts and the part carries
+        // the target version; the write goes through writeDex now (the
+        // constraint mapping is structural — a triggering input needs an
+        // opcode the read ladder cannot claim, so no observed-fail case is
+        // reachable here; see the round-9 F0 note).
+        Path flat = dir.resolve("flat.dex");
+        Files.write(flat, helloDex());
+        Path container = dir.resolve("c.dex");
+        Map.Entry<Integer, String> made = runCli("convert", flat.toString(), "--to", "041",
+                "--out", container.toString());
+        assertEquals(0, made.getKey(), made.getValue());
+        Map.Entry<Integer, String> back = runCli("convert", container.toString(), "--to", "035",
+                "--out", dir.resolve("back.dex").toString());
+        assertEquals(0, back.getKey(), back.getValue());
+        assertTrue(Files.exists(dir.resolve("back.dex")));
+        Map.Entry<Integer, String> info = runCli("info", dir.resolve("back.dex").toString());
+        assertEquals(0, info.getKey(), info.getValue());
+        assertEquals("DEX035", jsonOf(info.getValue()).get("version"));
+    }
+
     // ── A2: empty input → not_a_dex (exit 3) ─────────────────────────────
 
     @Test

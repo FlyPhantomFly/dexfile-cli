@@ -960,7 +960,13 @@ final class Commands {
                 String path = (outPath != null && parts.length == 1)
                         ? outPath
                         : (outPath != null ? stripDex(outPath) + ".part" + i + ".dex" : defaultOut(input, ".part" + i + "." + shortVer(target) + ".dex"));
-                writeFile(path, DexIO.write(wo.opts(), parts[i]));
+                // A6 (convert-container): route the part write through writeDex
+                // so a write-constraint failure is the honest invalid_dex
+                // (exit 4) instead of a raw IllegalArgumentException — the
+                // same mapping assemble/extract use. Options were already
+                // honored here; the mapping was the missing half.
+                writeDex(path, wo.opts(), parts[i], atZero,
+                        scans.get(i).ambiguousOps(), scans.get(i).ambiguousBytes(), "convert");
                 Map<String, Object> entry = Json.obj("path", path, "from", atZero.name(), "to", target.name(),
                         "classes", parts[i].getClasses().size());
                 attachScan(entry, scans.get(i), overridden);
