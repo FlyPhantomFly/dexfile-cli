@@ -50,4 +50,7 @@ tasks.withType<ShadowJar>().configureEach {
         attributes["Main-Class"] = "io.github.flyphantomfly.dexfilecli.Main"
     }
     mergeServiceFiles()
+    // the repository LICENSE (with its Third-party components section,
+    // which META-INF/NOTICE.md refers to) must ship inside the jar
+    from("LICENSE") { into("META-INF") }
 }
