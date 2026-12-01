@@ -69,7 +69,7 @@ java -jar build/libs/dexfile-cli.jar <subcommand> [options]
 | Subcommand | What it does |
 | --- | --- |
 | `info <dex\|container\|vdex>` | version, target API, class/method/field/string counts; `--classes` adds a sorted class list (first 100, or `--limit N`) — and switches to a full-model read, see below |
-| `extract <apk\|dex\|vdex>` | pull every `classes*.dex` into a directory (default `<input>_dex_extract`) |
+| `extract <apk\|dex\|vdex>` | pull every `classes*.dex` into a directory (default `<input>_dex_extract`); entry names that escape the output directory (`..`, absolute) are skipped and reported in `skipped`, never written outside it; entries over `--max-entry-mb` (default 256 MiB) are refused the same way |
 | `convert <in> --to 035…041\|cdex001` | read any supported version → write the target version (for cdex/vdex-era content, 037 is the closest standard target — see limits). `cdex001` writes a standalone artifact, not a loadable dex |
 | `patch <dex> --ops <ops.json>` | apply the ops described below |
 | `assemble <smali_file>` | one smali class → dex |
@@ -97,13 +97,31 @@ Options:
   `target_api: 34` because that interpretation read it first; a real-ART cdex with legacy
   hidden-API bits packed into field flags falls through to api 28, where they decrypt.
   Pin it with `--api` if you want a specific one.
+* `--era dalvik\|art` — pin the runtime era on reads and writes instead of letting the
+  api ladder choose (`api > 20` means art). Needed when an odex file's content only makes
+  sense in one era; see the ambiguity note under Honest limits.
+* `--scan` — `info`: walk every instruction body and report `odex_instructions` plus the
+  era-ambiguous bytes with their alternative decodings. Forces a full-model read.
+* `--allow-ambiguous-odex` — proceed past an era-ambiguity refusal (the result carries a
+  `warning` naming the bytes and both decodings). Prefer `--era` first.
+* `--max-entry-mb N` — `extract`'s per-entry cap in MiB (default 256; `0` disables). An
+  oversized entry is skipped and reported, not loaded.
+* `--args-file FILE` — a UTF-8 file containing a JSON array of strings that replaces the
+  argument list. For non-ASCII arguments under a C locale: the JVM decodes argv before
+  the program starts, so a wrapper can pass `--class com.t.Ünï` reliably only through
+  this file (non-ASCII *file paths* still need a UTF-8 locale — that limitation is
+  reported as a usage error with the hint).
+* Flags accept `--flag value` or `--flag=value`; an unknown flag, or a value flag with no
+  value, is a usage error (exit 2).
 * Plain `info` walks only the section tables — fast, but it can't catch content that only
   fails at full materialization (those quickened opcodes, packed field flags).
   `info --classes`, `convert`, `patch` and `split` force the full model, so their ladder
   answer is the one that actually survives touching every class.
 
 Exit codes: `0` ok, `1` unexpected error, `2` usage, `3` not-a-dex (no readable dex magic),
-`4` invalid-dex (magic found, file broken). Errors also land as JSON on stdout, e.g.
+`4` invalid-dex (magic found, file broken), `5` ambiguous-odex (an era-ambiguous write
+would change an instruction's meaning — pin `--era` or pass `--allow-ambiguous-odex`).
+Errors also land as JSON on stdout, e.g.
 `{"error":"no readable dex magic found (flat, container, or wrapped)","kind":"not_a_dex"}`.
 
 ### Patch ops
@@ -151,9 +169,10 @@ Worth knowing:
 ## Honest limits
 
 * This CLI is a thin shell; all format capability comes from DexFile. DexFile has no test
-  suite upstream, and this repo doesn't have one yet either — if you convert or patch
-  something you care about, sanity-check it (compare `info` counts before/after, then
-  decompile the result before you trust it).
+  suite upstream. This repo has one now (37 JUnit tests, `sh gradlew test`) plus the
+  wrapper-side suite over `~/tools`, but neither makes your particular file a verified
+  case — if you convert or patch something you care about, sanity-check it (compare `info`
+  counts before/after, then decompile the result before you trust it).
 * Round-trips re-serialize: the semantic content survives, the byte layout does not. Don't
   rely on offsets or expect byte-identical output.
 * **Odex opcodes are written verbatim — with one guarded exception.** The runtime accepts
@@ -172,7 +191,7 @@ Worth knowing:
   bytes decode as *different instructions* depending on the reader's dalvik-vs-art era —
   22 such bytes exist for DEX035 with odex enabled (e.g. `0xed` is `iput-char-quick` under
   art-era options and `throw-verification-error` under dalvik-era options; the full table
-  is in the skill pack's `opcode-numbers.md`). The file carries no era info, so the read
+  is what `info --scan` reports). The file carries no era info, so the read
   ladder's guess decides. When such an instruction is present and the write's api/era
   differs from the read's, `convert`/`patch`/`merge`/`split` now **refuse** (kind
   `ambiguous_odex`, exit 5) instead of silently re-encoding a different meaning;
