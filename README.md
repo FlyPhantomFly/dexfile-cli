@@ -22,9 +22,9 @@ $ java -jar dexfile-cli.jar info hello.dex
 ## How this differs from the DexFile repo
 
 If you were looking for the library itself, that's [vova7878/DexFile](https://github.com/vova7878/DexFile) —
-this is not it, and it's not a fork either. None of the dex-format code lives here: Gradle
-pulls `io.github.vova7878:DexFile` and `Smali` (v1.7.0) from Maven Central, and this project
-adds the command-line shell around them.
+this is not it, and it's not a fork either. None of the dex-format code lives here: the
+build vendors `DexFile` and `Smali` (upstream `dev` @ `b0a4837` — see Dependencies
+below), and this project adds the command-line shell around them.
 
 | | DexFile (upstream) | dexfile-cli (this repo) |
 | --- | --- | --- |
@@ -166,8 +166,8 @@ Worth knowing:
   count. The results report an `odex_instructions` count and a note — quickened references
   (`invoke-virtual-quick`, `iget/iput-quick`) carry raw vtable/field offsets, so analysis
   tools can only show them as unresolved (baksmali 3 annotates them as comments; the
-  vendored DexFile v1.7.1 ships a smali printer that handles odex/legacy/expanded opcodes
-  natively).
+  vendored DexFile (dev @ b0a4837) ships a smali printer that handles odex/legacy/expanded
+  opcodes natively).
 * **Era-ambiguous odex bytes are the exception, and the CLI now guards them.** Some odex
   bytes decode as *different instructions* depending on the reader's dalvik-vs-art era —
   22 such bytes exist for DEX035 with odex enabled (e.g. `0xed` is `iput-char-quick` under

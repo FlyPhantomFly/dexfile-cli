@@ -11,8 +11,9 @@ git checkout b0a4837
 sh gradlew jar -x javadoc      # → build/libs/DexFile.jar, smali/build/libs/smali.jar
 ```
 
-Why vendored: upstream has **no release containing these changes** (tags and Maven Central
-stop at v1.7.1; `main` == v1.7.1). What the dev tip adds over v1.7.1:
+Why vendored: upstream has **no release containing these changes** (GitHub tags stop at
+v1.7.1; Maven Central's latest release is v1.6.1; `main` == v1.7.1 — verified 2026-11-30
+against `git ls-remote --tags` and the Maven metadata). What the dev tip adds over v1.7.1:
 
 - the Android 7.x **lambda opcodes** (0xf3–0xf9: invoke-lambda, capture-variable,
   create-lambda, liberate-variable, box-lambda, unbox-lambda; Format25x is new), gated
