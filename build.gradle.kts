@@ -33,10 +33,8 @@ java {
     targetCompatibility = JavaVersion.VERSION_17
 }
 
-// DexFile upstream pins a Java 17 *toolchain* with no auto-provisioning, which
-// breaks builds on machines without a provisioned JDK 17 (see the integration
-// review, §2.2). This CLI instead compiles with whatever JDK runs Gradle and
-// targets release 17 bytecode — same result, no toolchain resolution.
+// This CLI compiles with whatever JDK runs Gradle and targets release 17
+// bytecode — no toolchain provisioning or toolchain resolution needed.
 tasks.withType<JavaCompile>().configureEach {
     options.release = 17
     options.encoding = "UTF-8"

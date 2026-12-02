@@ -35,7 +35,7 @@ below), and this project adds the command-line shell around them.
 | Patching | Full rewriter API (`DexRewriter`) | `patch` drives that rewriter for you from a JSON ops file — no rewriter boilerplate |
 | Smali | `SmaliIO` API | `assemble`: one smali text file → dex |
 | Splitting | `DexIO.balanceAll` | `split`: same balancer, wired to write the parts out |
-| Build | Pins a Java 17 Gradle *toolchain*, which breaks on machines without a provisioned JDK 17 | Compiles with `options.release = 17` from whatever JDK runs Gradle — no toolchain provisioning |
+| Build | Gradle build with a Java 17 toolchain | Compiles with `options.release = 17` from whatever JDK runs Gradle, so no toolchain provisioning is needed |
 | Distribution | Gradle/Maven dependency | One fat jar via Shadow — `java -jar`, no install step |
 
 What deliberately does **not** differ: format support. Every read/write capability
@@ -168,11 +168,11 @@ Worth knowing:
 
 ## Honest limits
 
-* This CLI is a thin shell; all format capability comes from DexFile. DexFile has no test
-  suite upstream. This repo has one now (37 JUnit tests, `sh gradlew test`) plus the
-  wrapper-side suite over `~/tools`, but neither makes your particular file a verified
-  case — if you convert or patch something you care about, sanity-check it (compare `info`
-  counts before/after, then decompile the result before you trust it).
+* This CLI is a thin shell; all format capability comes from DexFile. This repo has a
+  test suite (37 JUnit tests, `sh gradlew test`) plus the wrapper-side suite over
+  `~/tools`, but no test run makes your particular file a verified case — if you convert
+  or patch something you care about, sanity-check it (compare `info` counts before/after,
+  then decompile the result before you trust it).
 * Round-trips re-serialize: the semantic content survives, the byte layout does not. Don't
   rely on offsets or expect byte-identical output.
 * **Odex opcodes are written verbatim — with one guarded exception.** The runtime accepts
@@ -239,6 +239,9 @@ Worth knowing:
   [Smali](https://github.com/vova7878/DexFile/tree/main/smali) and AndroidMisc. They're
   bundled in the jar and this project wouldn't exist without them — the CLI adds maybe a
   thousand lines on top of their work.
+* Upstream `dev` (the vendored snapshot `b0a4837`) adds the `Opcode.candidates` claimant
+  query and the Android 7.x lambda opcodes; the CLI turns the lambdas on for api 24–25,
+  on read and write alike.
 
 License for this repo is MIT (© FlyPhantomFly) — see [LICENSE](LICENSE), which also carries
 the third-party notice for the bundled libraries.
