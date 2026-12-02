@@ -1,6 +1,5 @@
 build/
 .gradle/
-skills/
 tests/
 *.jar
 !gradle/wrapper/gradle-wrapper.jar
