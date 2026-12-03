@@ -31,7 +31,7 @@ below), and this project adds the command-line shell around them.
 | Shape | Java library (`com.v7878.dex.*`) — you write Java/Kotlin against its API | Runnable CLI — nine subcommands, no code to write |
 | Output | In-process objects you consume however you like | One JSON object per run on stdout, logs on stderr, fixed exit codes |
 | Reading | Reads whatever you point it at: flat dex, containers, cdex | Same, plus a magic-scan fallback that hunts for dex/cdex magics anywhere in the file (vdex-era cdex, packer-shuffled dex, dey-embedded dex) and an API ladder (34 → 28 → 21 → 19 → min; pre-release 009/013 pinned to their era) that retries the read under different target-API interpretations, odex instructions always enabled |
-| APKs | — | `extract` walks a zip and pulls out every `classes*.dex` (041 containers get split into parts) |
+| APKs | — | `extract` walks a zip and pulls out every `*.dex` entry (041 containers get split into parts) |
 | Patching | Full rewriter API (`DexRewriter`) | `patch` drives that rewriter for you from a JSON ops file — no rewriter boilerplate |
 | Smali | `SmaliIO` API | `assemble`: one smali text file → dex |
 | Splitting | `DexIO.balanceAll` | `split`: same balancer, wired to write the parts out |
@@ -52,6 +52,12 @@ The wrapper downloads Gradle 9.8.1 on first run, so all you need is a JDK it can
 (this repo is built with JDK 21). The bytecode targets Java 17, so at runtime any JRE 17+
 is fine.
 
+**The jar is reproducible:** entry timestamps are fixed and entry order is stable
+(set explicitly in the build), so rebuilding a tagged release reproduces the released
+artifact's sha256 byte-for-byte. Rebuilding v0.4.0 gives
+`0ab7c4a2a5e667f094a16de466707aca8188f36c0b8ee4c7d71e310fb248f2be`. Build on Linux (a
+Windows build differs in the zip "made by" platform byte).
+
 **Dependencies:** `DexFile` and `Smali` are currently **vendored** at upstream `dev`
 @ `b0a4837` (unreleased: the Android 7.x lambda opcodes — `invoke-lambda`,
 `create-lambda`, etc., gated behind `withLambdaInstructions` at api 24–25 — and
@@ -69,7 +75,7 @@ java -jar build/libs/dexfile-cli.jar <subcommand> [options]
 | Subcommand | What it does |
 | --- | --- |
 | `info <dex\|container\|vdex>` | version, target API, class/method/field/string counts; `--classes` adds a sorted class list (first 100, or `--limit N`) — and switches to a full-model read, see below |
-| `extract <apk\|dex\|vdex>` | pull every `classes*.dex` into a directory (default `<input>_dex_extract`); entry names that escape the output directory (`..`, absolute) are skipped and reported in `skipped`, never written outside it; entries over `--max-entry-mb` (default 256 MiB) are refused the same way |
+| `extract <apk\|dex\|vdex>` | pull every `*.dex` entry into a directory (default `<input>_dex_extract`); entry names that escape the output directory (`..`, absolute) are skipped and reported in `skipped`, never written outside it; duplicate entry names are each written under their own `.dupN` name with a `duplicate_entry` warning (the second no longer silently overwrites the first); entries over `--max-entry-mb` (default 256 MiB) are refused the same way |
 | `convert <in> --to 035…041\|cdex001` | read any supported version → write the target version (for cdex/vdex-era content, 037 is the closest standard target — see limits). `cdex001` writes a standalone artifact, not a loadable dex |
 | `patch <dex> --ops <ops.json>` | apply the ops described below |
 | `assemble <smali_file>` | one smali class → dex |
@@ -111,7 +117,8 @@ Options:
   the program starts, so a wrapper can pass `--class com.t.Ünï` reliably only through
   this file (non-ASCII *file paths* still need a UTF-8 locale — that limitation is
   reported as a usage error with the hint).
-* Flags accept `--flag value` or `--flag=value`; an unknown flag, or a value flag with no
+* Flags accept `--flag value` or `--flag=value`; an unknown flag (including a
+  single-dash token like `-o` — this CLI has no short flags), or a value flag with no
   value, is a usage error (exit 2).
 * Plain `info` walks only the section tables — fast, but it can't catch content that only
   fails at full materialization (those quickened opcodes, packed field flags).
@@ -164,7 +171,8 @@ Worth knowing:
   1 = later), and dex037 (introduced in API 24) covers the cdex era with room to spare.
   The JSON's `version_from`/`version_to` always tell you what actually happened.
 * The result reports a `matched` count per op. `matched: 0` means the op found nothing —
-  almost always a name typo.
+  almost always a name typo (the explanatory note is only attached when something actually
+  matched 0; a fully-matching patch carries no note).
 
 ## Honest limits
 
