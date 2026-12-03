@@ -761,6 +761,8 @@ final class Commands {
         Path out = Path.of(dir).toAbsolutePath().normalize();
         List<Object> dexes = new ArrayList<>();
         List<Object> skipped = new ArrayList<>();
+        List<Object> duplicateEntries = new ArrayList<>();
+        java.util.Set<String> usedEntryNames = new java.util.HashSet<>();
 
         // sniff: only the first 4 bytes decide zip vs dex (the whole file is
         // never preloaded — R8/C7)
@@ -780,6 +782,23 @@ final class Commands {
                             skipped.add(Json.obj("name", entry.getName(), "reason", reason));
                             continue;
                         }
+                        // Two same-named entries are legal in a zip and hostile
+                        // APKs use them: write each to a unique name instead of
+                        // silently letting the second overwrite the first.
+                        String reportName = entry.getName();
+                        String extractName = entry.getName();
+                        if (!usedEntryNames.add(extractName)) {
+                            int dot = extractName.lastIndexOf('.');
+                            String base = dot >= 0 ? extractName.substring(0, dot) : extractName;
+                            String ext = dot >= 0 ? extractName.substring(dot) : ".dex";
+                            int dup = 1;
+                            while (!usedEntryNames.add(base + ".dup" + dup + ext)) {
+                                dup++;
+                            }
+                            extractName = base + ".dup" + dup + ext;
+                            duplicateEntries.add(Json.obj("entry", reportName,
+                                    "written_as", extractName));
+                        }
                         long declared = entry.getSize();
                         if (capMb > 0 && declared > capBytes) {
                             skipped.add(Json.obj("name", entry.getName(), "reason", "too_large"));
@@ -796,7 +815,7 @@ final class Commands {
                             skipped.add(Json.obj("name", entry.getName(), "reason", "too_large"));
                             continue;
                         }
-                        dexes.addAll(extractDexBlob(dexBytes, entry.getName(), out.toString(),
+                        dexes.addAll(extractDexBlob(dexBytes, extractName, out.toString(),
                                 apiOverride, era));
                     }
                 } catch (IOException e) {
@@ -815,16 +834,23 @@ final class Commands {
             throw new UsageException("cannot read '" + input + "': " + e.getMessage());
         }
         if (dexes.isEmpty() && skipped.isEmpty()) {
-            throw new DexIO.NotADexFile("no classes*.dex entries inside '" + input + "'");
+            throw new DexIO.NotADexFile("no .dex entries inside '" + input + "'");
         }
         if (dexes.isEmpty()) {
-            throw new DexIO.NotADexFile("no usable classes*.dex entries inside '" + input
+            throw new DexIO.NotADexFile("no usable .dex entries inside '" + input
                     + "' (" + skipped.size() + " skipped)");
         }
         Map<String, Object> result = Json.obj("input", input, "out_dir", dir,
                 "dex_files", dexes, "dex_count", dexes.size());
         if (!skipped.isEmpty()) {
             result.put("skipped", skipped);
+        }
+        if (!duplicateEntries.isEmpty()) {
+            result.put("duplicate_entry", Json.obj(
+                    "severity", "warning",
+                    "message", "the archive carries duplicate entry names; each copy was "
+                            + "written under its own .dupN name so nothing was overwritten",
+                    "entries", duplicateEntries));
         }
         return result;
     }
@@ -1460,13 +1486,17 @@ final class Commands {
             String type = String.valueOf(op.get("op"));
             opResults.add(Json.obj("op", type, "matched", rewriter.matched.getOrDefault(type, 0)));
         }
+        boolean anyZero = opResults.stream().anyMatch(
+                r -> ((Number) ((Map<String, Object>) r).getOrDefault("matched", 0)).longValue() == 0);
         Map<String, Object> out = Json.obj(
                 "in", input,
                 "out", path,
                 "version_from", original.name(),
                 "version_to", target.name(),
-                "ops", opResults,
-                "note", "matched=0 means the op found nothing — check class/method names");
+                "ops", opResults);
+        if (anyZero) {
+            out.put("note", "matched=0 means the op found nothing — check class/method names");
+        }
         attachScan(out, scan, overridden);
         return out;
     }

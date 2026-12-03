@@ -183,6 +183,11 @@ public final class Main {
                     }
                     flags.put(key, "true");
                 }
+            } else if (args[i].startsWith("-") && args[i].length() > 1) {
+                // a single-dash token is never a path here; reading it as one
+                // made "merge a b -o out" try to open "-o" as a dex
+                throw new Commands.UsageException(
+                        "unknown flag '" + args[i] + "' (this CLI uses long --flags)");
             } else {
                 positional.add(args[i]);
             }

@@ -105,6 +105,131 @@ class CliBehaviorTest {
         }
     }
 
+    // ── duplicate entry names: unique outputs + a warning, never overwrite ──
+
+    /** A STORED zip holding *count* entries with the SAME name — the JDK's
+     * ZipOutputStream refuses to write duplicates, so assemble the bytes. */
+    private static byte[] duplicateEntryZip(String name, byte[] data, int count) throws Exception {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        java.util.List<byte[]> central = new java.util.ArrayList<>();
+        int offset = 0;
+        for (int i = 0; i < count; i++) {
+            java.io.ByteArrayOutputStream lfh = new java.io.ByteArrayOutputStream();
+            java.io.DataOutputStream d = new java.io.DataOutputStream(lfh);
+            d.writeInt(Integer.reverseBytes(0x04034b50));  // LFH signature (LE)
+            d.writeShort(Short.reverseBytes((short) 20));  // version needed
+            d.writeShort(Short.reverseBytes((short) 0));   // flags
+            d.writeShort(Short.reverseBytes((short) 0));   // method: STORED
+            d.writeShort(Short.reverseBytes((short) 0));   // time
+            d.writeShort(Short.reverseBytes((short) 0));   // date
+            java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+            crc.update(data);
+            d.writeInt(Integer.reverseBytes((int) crc.getValue()));
+            d.writeInt(Integer.reverseBytes(data.length));  // csize
+            d.writeInt(Integer.reverseBytes(data.length));  // usize
+            d.writeShort(Short.reverseBytes((short) name.length()));
+            d.writeShort(Short.reverseBytes((short) 0));    // extra length
+            d.write(name.getBytes(StandardCharsets.UTF_8));
+            byte[] header = lfh.toByteArray();
+            out.write(header);
+            out.write(data);
+            java.io.ByteArrayOutputStream cd = new java.io.ByteArrayOutputStream();
+            java.io.DataOutputStream c = new java.io.DataOutputStream(cd);
+            c.writeInt(Integer.reverseBytes(0x02014b50));   // central dir signature (LE)
+            c.writeShort(Short.reverseBytes((short) 20));   // version made by
+            c.writeShort(Short.reverseBytes((short) 20));   // version needed
+            c.writeShort(Short.reverseBytes((short) 0));    // flags
+            c.writeShort(Short.reverseBytes((short) 0));    // method
+            c.writeShort(Short.reverseBytes((short) 0));    // time
+            c.writeShort(Short.reverseBytes((short) 0));    // date
+            c.writeInt(Integer.reverseBytes((int) crc.getValue()));
+            c.writeInt(Integer.reverseBytes(data.length));
+            c.writeInt(Integer.reverseBytes(data.length));
+            c.writeShort(Short.reverseBytes((short) name.length()));
+            c.writeShort(Short.reverseBytes((short) 0));    // extra
+            c.writeShort(Short.reverseBytes((short) 0));    // comment
+            c.writeShort(Short.reverseBytes((short) 0));    // disk start
+            c.writeShort(Short.reverseBytes((short) 0));    // internal attrs
+            c.writeInt(0);                                  // external attrs
+            c.writeInt(Integer.reverseBytes(offset));       // local header offset
+            c.write(name.getBytes(StandardCharsets.UTF_8));
+            central.add(cd.toByteArray());
+            offset += header.length + data.length;
+        }
+        int cdStart = offset;
+        for (byte[] rec : central) {
+            out.write(rec);
+            offset += rec.length;
+        }
+        java.io.DataOutputStream eocd = new java.io.DataOutputStream(out);
+        eocd.writeInt(Integer.reverseBytes(0x06054b50));  // EOCD signature (LE)
+        eocd.writeShort(Short.reverseBytes((short) 0));   // disk
+        eocd.writeShort(Short.reverseBytes((short) 0));   // cd disk
+        eocd.writeShort(Short.reverseBytes((short) count));
+        eocd.writeShort(Short.reverseBytes((short) count));
+        eocd.writeInt(Integer.reverseBytes(offset - cdStart));
+        eocd.writeInt(Integer.reverseBytes(cdStart));
+        eocd.writeShort(Short.reverseBytes((short) 0));
+        return out.toByteArray();
+    }
+
+    @Test
+    void extractWritesDuplicateEntriesToUniqueNames(@TempDir Path dir) throws Exception {
+        Path zip = dir.resolve("dup.apk");
+        Files.write(zip, duplicateEntryZip("classes.dex", helloDex(), 2));
+        Map<String, Object> result = Commands.extract(zip.toString(),
+                dir.resolve("out").toString(), null, null, null);
+        assertEquals(2, result.get("dex_count"), result.toString());
+        assertTrue(Files.exists(dir.resolve("out").resolve("classes.dex")), result.toString());
+        assertTrue(Files.exists(dir.resolve("out").resolve("classes.dup1.dex")),
+                "the second same-named entry must not silently overwrite the first: " + result);
+        assertNotNull(result.get("duplicate_entry"),
+                "a duplicate_entry warning must be present: " + result);
+    }
+
+    @Test
+    void extractWordingMatchesWhatTheCodeAccepts(@TempDir Path dir) throws Exception {
+        // the code accepts any *.dex entry; the message must not say classes*.dex
+        Path zip = dir.resolve("nodex.apk");
+        try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(zip))) {
+            z.putNextEntry(new ZipEntry("other.bin"));
+            z.write(new byte[]{1, 2, 3});
+            z.closeEntry();
+        }
+        DexIO.NotADexFile e = assertThrows(DexIO.NotADexFile.class,
+                () -> Commands.extract(zip.toString(), dir.resolve("out").toString(),
+                        null, null, null));
+        assertFalse(String.valueOf(e.getMessage()).contains("classes*"),
+                "the message must not claim only classes*.dex is accepted: " + e.getMessage());
+        assertTrue(String.valueOf(e.getMessage()).contains(".dex"), e.getMessage());
+    }
+
+    @Test
+    void unknownSingleDashTokenIsAUsageError() {
+        Map.Entry<Integer, String> r = runCli("merge", "a.dex", "b.dex", "-o", "out.dex");
+        assertEquals(2, r.getKey(), r.getValue());
+        Map<String, Object> parsed = jsonOf(r.getValue());
+        assertEquals("usage", parsed.get("kind"), parsed.toString());
+        assertTrue(String.valueOf(parsed.get("error")).contains("-o"),
+                "the message must name the rejected token: " + parsed);
+    }
+
+    @Test
+    void patchNoteIsOmittedWhenEveryOpMatched(@TempDir Path dir) throws Exception {
+        // a dex where rename matches 0 times: the note is wanted
+        // a dex where the op matches: the note must be absent
+        Path dex = writeHello(dir);
+        Path ops = dir.resolve("ops.json");
+        // rename com.poc.T -> com.poc.R matches the real class (target "class")
+        Files.writeString(ops, "[{\"op\": \"rename\", \"target\": \"class\", "
+                + "\"class\": \"com.poc.T\", \"new_name\": \"com.poc.R\"}]");
+        Map.Entry<Integer, String> r = runCli("patch", dex.toString(), "--ops", ops.toString());
+        assertEquals(0, r.getKey(), r.getValue());
+        Map<String, Object> parsed = jsonOf(r.getValue());
+        assertFalse(String.valueOf(parsed.get("note")).contains("matched=0"),
+                "the matched=0 note must be omitted when every op matched: " + parsed);
+    }
+
     @Test
     void extractSkipsZipSlipEntriesFlat(@TempDir Path dir) throws Exception {
         Path zip = dir.resolve("evil.apk");
