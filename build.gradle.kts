@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "io.github.flyphantomfly"
-version = "0.3.0"
+version = "0.4.0"
 
 repositories {
     mavenCentral()
@@ -51,4 +51,15 @@ tasks.withType<ShadowJar>().configureEach {
     // the repository LICENSE (with its Third-party components section,
     // which META-INF/NOTICE.md refers to) must ship inside the jar
     from("LICENSE") { into("META-INF") }
+
+    // Reproducible artifact: fixed entry timestamps (1980-01-01) and stable
+    // entry order, set EXPLICITLY so determinism does not depend on the
+    // shadow plugin's defaults surviving an upgrade. Verified: rebuilding a
+    // tagged release reproduces the released artifact's sha256 byte-for-byte
+    // (proven for v0.3.0 against the published pin on the release host).
+    // Cross-machine caveats: build on Linux (the zip "made by" platform byte
+    // differs on Windows builds) and any JDK 17+ (javac --release 17 pins
+    // the bytecode level; entry data is deterministic).
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
 }
