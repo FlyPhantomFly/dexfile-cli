@@ -56,7 +56,8 @@ tasks.withType<ShadowJar>().configureEach {
     // entry order, set EXPLICITLY so determinism does not depend on the
     // shadow plugin's defaults surviving an upgrade. Verified: rebuilding a
     // tagged release reproduces the released artifact's sha256 byte-for-byte
-    // (proven for v0.3.0 against the published pin on the release host).
+    // (proven for v0.3.0 against the published pin, and re-verified for
+    // v0.4.0 with a clean rebuild).
     // Cross-machine caveats: build on Linux (the zip "made by" platform byte
     // differs on Windows builds) and any JDK 17+ (javac --release 17 pins
     // the bytecode level; entry data is deterministic).

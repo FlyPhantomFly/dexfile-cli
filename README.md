@@ -177,7 +177,7 @@ Worth knowing:
 ## Honest limits
 
 * This CLI is a thin shell; all format capability comes from DexFile. This repo has a
-  test suite (37 JUnit tests, `sh gradlew test`) plus the wrapper-side suite over
+  test suite (41 JUnit tests, `sh gradlew test`) plus the wrapper-side suite over
   `~/tools`, but no test run makes your particular file a verified case — if you convert
   or patch something you care about, sanity-check it (compare `info` counts before/after,
   then decompile the result before you trust it).
