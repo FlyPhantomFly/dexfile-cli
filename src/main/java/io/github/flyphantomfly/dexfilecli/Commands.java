@@ -788,6 +788,10 @@ final class Commands {
                         // Two same-named entries are legal in a zip and hostile
                         // APKs use them: write each to a unique name instead of
                         // silently letting the second overwrite the first.
+                        // (F-22: the .dupN name is reserved here, but the
+                        // duplicate_entry report is only recorded once the size
+                        // checks pass — a skipped-too-large duplicate is not
+                        // "written as" anything.)
                         String reportName = entry.getName();
                         String extractName = entry.getName();
                         if (!usedEntryNames.add(extractName)) {
@@ -799,39 +803,84 @@ final class Commands {
                                 dup++;
                             }
                             extractName = base + ".dup" + dup + ext;
-                            duplicateEntries.add(Json.obj("entry", reportName,
-                                    "written_as", extractName));
                         }
                         long declared = entry.getSize();
                         if (capMb > 0 && declared > capBytes) {
                             skipped.add(Json.obj("name", entry.getName(), "reason", "too_large"));
                             continue;
                         }
-                        Path target = out.resolve(entry.getName()).normalize();
+                        Path target = out.resolve(extractName).normalize();
                         Files.createDirectories(target.getParent());
                         byte[] dexBytes;
                         try (InputStream in = zip.getInputStream(entry)) {
                             dexBytes = readBounded(in, capBytes, entry.getName());
                         } catch (TooLargeException e) {
                             // declared size lied — the streamed read caught it
-                            Files.deleteIfExists(target);
                             skipped.add(Json.obj("name", entry.getName(), "reason", "too_large"));
                             continue;
+                        } catch (IOException e) {
+                            // a corrupt entry must not abort the whole extract —
+                            // report it and keep going (F-20)
+                            skipped.add(Json.obj("name", entry.getName(),
+                                    "reason", "unreadable_entry",
+                                    "error", String.valueOf(e.getMessage())));
+                            continue;
                         }
-                        dexes.addAll(extractDexBlob(dexBytes, extractName, out.toString(),
-                                apiOverride, era));
+                        if (reportName.equals(extractName)) {
+                            List<Object> written = extractDexBlob(dexBytes, extractName,
+                                    out.toString(), apiOverride, era);
+                            if (written.isEmpty()) {
+                                // F-20: the entry is not dex content — it is
+                                // reported as skipped, never written
+                                skipped.add(Json.obj("name", entry.getName(),
+                                        "reason", "not_a_dex"));
+                            } else {
+                                dexes.addAll(written);
+                            }
+                        } else {
+                            List<Object> written = extractDexBlob(dexBytes, extractName,
+                                    out.toString(), apiOverride, era);
+                            if (!written.isEmpty()) {
+                                // the copy really landed under its .dupN name
+                                duplicateEntries.add(Json.obj("entry", reportName,
+                                        "written_as", extractName));
+                                dexes.addAll(written);
+                            } else {
+                                // an unreadable duplicate writes nothing and is
+                                // not reported as written
+                                skipped.add(Json.obj("name", entry.getName(),
+                                        "reason", "not_a_dex"));
+                            }
+                        }
                     }
                 } catch (IOException e) {
                     throw new UsageException("cannot read zip '" + input + "': " + e.getMessage());
                 }
             } else {
-                byte[] data = readFile(input);
-                if (capMb > 0 && data.length > capBytes) {
-                    throw new UsageException("input is " + data.length / (1024 * 1024)
+                // F-22: check the file size BEFORE reading it — a bare .dex
+                // above the cap used to be read fully, then refused
+                Path inPath = Path.of(input);
+                long fileBytes;
+                try {
+                    fileBytes = Files.size(inPath);
+                } catch (IOException e) {
+                    throw new UsageException("cannot read '" + input + "': " + e.getMessage());
+                }
+                if (capMb > 0 && fileBytes > capBytes) {
+                    throw new UsageException("input is " + fileBytes / (1024 * 1024)
                             + " MB, above the " + capMb + " MB entry cap (raise --max-entry-mb, or set it to 0)");
                 }
-                dexes.addAll(extractDexBlob(data, Path.of(input).getFileName().toString(),
-                        out.toString(), apiOverride, era));
+                byte[] data = readFile(input);
+                List<Object> written = extractDexBlob(data, inPath.getFileName().toString(),
+                        out.toString(), apiOverride, era);
+                if (written.isEmpty()) {
+                    // F-20: a bare input that is not dex content (garbage,
+                    // empty, truncated) fails with the structured not_a_dex
+                    // error and writes nothing
+                    throw new DexIO.NotADexFile("'" + input + "' is not a dex (no readable "
+                            + "dex magic found — flat, container, or wrapped)");
+                }
+                dexes.addAll(written);
             }
         } catch (IOException e) {
             throw new UsageException("cannot read '" + input + "': " + e.getMessage());
@@ -933,20 +982,35 @@ final class Commands {
         }
         String name = label.endsWith(".dex") ? label : label + ".dex";
         String path = Path.of(dir, name).toString();
-        writeFile(path, data);
-        Map<String, Object> info;
+        // F-20: the blob is written only when it IS dex content. A garbage
+        // blob used to be copied as <name>.dex with rc 0 and
+        // info.version "unreadable" — scripts that trust the exit code
+        // treated garbage as extracted dex. An unreadable blob writes
+        // nothing; the caller decides how to report it (the bare input
+        // path fails not_a_dex, a zip entry is skipped with that reason).
         try {
             // shallow read: extract only needs the section counts for its report
             ReadResult rr = readAny(data, apiOverride, era, false);
-            info = Json.obj("version", rr.version.name(), "classes", rr.cache.getClasses().size());
+            writeFile(path, data);
+            Map<String, Object> info = Json.obj("version", rr.version.name(),
+                    "classes", rr.cache.getClasses().size());
+            out.add(Json.obj("name", name, "path", path, "info", info));
         } catch (RuntimeException e) {
-            info = Json.obj("version", "unreadable", "error", String.valueOf(e.getMessage()));
+            // not written; nothing added to out
         }
-        out.add(Json.obj("name", name, "path", path, "info", info));
         return out;
     }
 
     // ── convert ──
+
+    /** The versions `convert --to` advertises (F-21): the DexVersion enum
+     * also carries the pre-release 009/013, whose read path exists but has
+     * NO writer — accepting them used to leak a raw
+     * IllegalArgumentException ("Unsupported dex version: DEX009") as
+     * kind=unexpected. */
+    private static final Set<DexVersion> CONVERT_TARGETS = Set.of(
+            DexVersion.DEX035, DexVersion.DEX036, DexVersion.DEX037, DexVersion.DEX038,
+            DexVersion.DEX039, DexVersion.DEX040, DexVersion.DEX041, DexVersion.CDEX001);
 
     static DexVersion parseVersion(String s) {
         String normalized = s.toUpperCase(Locale.ROOT).replace("-", "");
@@ -954,8 +1018,13 @@ final class Commands {
         if (v == null && !normalized.startsWith("DEX")) {
             v = tryVersion("DEX" + normalized);
         }
+        if (v != null && !CONVERT_TARGETS.contains(v)) {
+            // a real enum value outside the advertised set: the message
+            // lists what convert can actually write
+            v = null;
+        }
         if (v == null) {
-            throw new UsageException("unknown dex version '" + s
+            throw new UsageException("unknown or unsupported --to version '" + s
                     + "' (supported: 035, 036, 037, 038, 039, 040, 041, cdex001)");
         }
         return v;
