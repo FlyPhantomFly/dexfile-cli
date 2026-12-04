@@ -189,11 +189,15 @@ Worth knowing:
 * **Odex opcodes are written verbatim — with one guarded exception.** The runtime accepts
   every instruction it supports regardless of the dex version carrying it, so
   `convert`/`patch`/`split` write odex opcodes (odex instructions are enabled on every
-  write) instead of refusing. Verified against a 19 MB Android-12 boot vdex (vdex 019,
-  three embedded cdex parts, 13,754 framework classes, ~330k odex instructions): reading
-  lands on the api-28 interpretation where legacy hidden-API bits packed into field flags
-  decrypt, and `convert --to 037` produces a dex that reads back with the same class
-  count. The results report an `odex_instructions` count and a note — quickened references
+  write) instead of refusing. Verified against the 19 MB Android-12 boot vdex committed in
+  this repo (`tests/boot-framework.vdex`, re-verified on 2026-12-03: wrapped CDEX001 read
+  at the api-28 interpretation — where legacy hidden-API bits packed into field flags
+  decrypt — 6,293 classes, 154,424 odex instructions, and `convert --to 037` producing a
+  dex that reads back with the same class count). An older round of these notes cited a
+  different, larger boot vdex ("vdex 019, three embedded cdex parts, 13,754 classes,
+  ~330k odex"); that corpus is not in this repo and those figures are not verifiable
+  here — treat only the committed file's numbers as anchors. The results report an
+  `odex_instructions` count and a note — quickened references
   (`invoke-virtual-quick`, `iget/iput-quick`) carry raw vtable/field offsets, so analysis
   tools can only show them as unresolved (baksmali 3 annotates them as comments; the
   vendored DexFile (dev @ b0a4837) ships a smali printer that handles odex/legacy/expanded

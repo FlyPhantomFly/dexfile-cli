@@ -7,8 +7,12 @@ import java.util.Map;
 
 /**
  * Minimal JSON support: a generic encoder for Map/List/String/Number/Boolean/null
- * and a strict recursive-descent parser. No third-party dependency — the fat jar
- * stays lean (see the integration plan, Phase 1).
+ * and a recursive-descent parser. No third-party dependency — the fat jar
+ * stays lean. The parser is deliberately pragmatic rather than RFC-8259
+ * strict: it accepts raw control characters inside strings, leading zeros
+ * and stray '+' signs in numbers, and it caps nesting depth (C5). Nothing
+ * this CLI reads or emits depends on the difference; a strict mode would be
+ * a behavior change, not a bug fix.
  */
 public final class Json {
 

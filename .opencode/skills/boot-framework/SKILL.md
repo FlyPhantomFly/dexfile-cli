@@ -48,12 +48,15 @@ Pin with `--api 28` if you want that interpretation explicitly.
 
 Do **not** use the README's "13,754 classes / ~330k odex instructions" as an anchor
 for this file — that figure describes the larger multi-part boot vdex used for the
-original verification, not this 19 MB single-part artifact.
+original verification, not this 19 MB single-part artifact. (2026-12-03: the README
+now anchors on this committed file's verified numbers and marks the larger corpus's
+figures as not verifiable here.)
 
 ## Gotchas
 
 1. `patch` on a cdex input rewrites to **DEX037**, not 035 (cdex records only a
-   one-bit source-version flag, `Commands.java:1444-1448`). `version_to` in the JSON
+   one-bit source-version flag — see the cdex note in `Commands.patch`, which
+   picks `DEX037` as the target). `version_to` in the JSON
    tells you what actually happened.
 2. `convert --to cdex001` and `merge --allow-cdex` produce a standalone artifact for
    analysis only — it is not `PathClassLoader`-loadable on-device.

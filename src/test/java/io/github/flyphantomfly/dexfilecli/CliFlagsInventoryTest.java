@@ -59,4 +59,18 @@ class CliFlagsInventoryTest {
             }
         }
     }
+
+    @Test
+    void usageTextListsExactlyTheRegisteredSubcommands() {
+        // F-23: the prose said "the six subcommands" while nine are
+        // registered. The usage block's `dexfile-cli <name>` lines and
+        // Main.SUBCOMMANDS must stay the same set.
+        java.util.List<String> documented = java.util.Arrays.stream(
+                        Main.USAGE_LINES().split("\n"))
+                .filter(l -> l.trim().startsWith("dexfile-cli "))
+                .map(l -> l.trim().split("\\s+")[1])
+                .toList();
+        org.junit.jupiter.api.Assertions.assertEquals(Main.SUBCOMMANDS, documented,
+                "the usage text and the registered subcommand list diverged");
+    }
 }

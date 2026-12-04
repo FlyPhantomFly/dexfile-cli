@@ -44,10 +44,12 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * The six subcommands. Every command returns one JSON object (encoded by Main
- * on stdout) and throws {@link UsageException} for bad arguments; dex-format
- * errors propagate as DexIO.NotADexFile / DexIO.InvalidDexFile for Main's
- * exit-code mapping.
+ * The nine subcommands (info, extract, convert, patch, assemble, outline,
+ * split, validate, merge — {@code Main.SUBCOMMANDS} is the registry; the
+ * usage text lists the same set). Every command returns one JSON object
+ * (encoded by Main on stdout) and throws {@link UsageException} for bad
+ * arguments; dex-format errors propagate as DexIO.NotADexFile /
+ * DexIO.InvalidDexFile for Main's exit-code mapping.
  */
 final class Commands {
 

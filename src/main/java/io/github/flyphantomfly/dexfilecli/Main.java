@@ -73,6 +73,13 @@ public final class Main {
     record FlagSpec(String name, boolean takesValue) {
     }
 
+    /** The registered subcommands — the switch in {@link #run} dispatches
+     * exactly these, and the usage text lists exactly these (the two are
+     * bound together by CliFlagsInventoryTest). */
+    static final List<String> SUBCOMMANDS = List.of(
+            "info", "extract", "convert", "patch", "assemble",
+            "split", "outline", "validate", "merge");
+
     /** The declared flags: exactly the ones Main reads today, plus --max-entry-mb (A1) and --args-file (A5). */
     // package-private for CliFlagsInventoryTest (the wrapper<jar> contract)
     static final List<FlagSpec> FLAGS = List.of(
@@ -334,7 +341,7 @@ public final class Main {
         return value;
     }
 
-    private static String USAGE_LINES() {
+    static String USAGE_LINES() {
         return USAGE.strip();
     }
 }
