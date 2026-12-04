@@ -641,7 +641,65 @@ final class Commands {
             }
             throw e;
         }
-        writeFile(path, out);
+        writeVerifiedDex(path, out, command);
+    }
+
+    /**
+     * Sweep item M: EVERY dex write path is validated before it replaces
+     * anything. The bytes are written to a staging sibling, read back with
+     * the deep reader, and only then moved onto the target path — a write
+     * the reader refuses (or that cannot be staged) leaves the target with
+     * its previous bytes and fails with a structured error instead of
+     * exiting 0 with a corrupt dex.
+     */
+    private static void writeVerifiedDex(String path, byte[] out, String command) {
+        Path dest = Path.of(path);
+        Path staging = dest.resolveSibling(dest.getFileName() + ".dexfile-staging");
+        writeFile(staging.toString(), out);
+        byte[] written;
+        try {
+            written = readFile(staging.toString());
+        } catch (RuntimeException e) {
+            try {
+                Files.deleteIfExists(staging);
+            } catch (IOException ignored) {
+                // the error below is the important part
+            }
+            throw new UsageException("the " + (command != null ? command : "write")
+                    + " output could not be re-read for verification: " + e.getMessage());
+        }
+        try {
+            readAny(written, null, null, true);
+        } catch (RuntimeException e) {
+            try {
+                Files.deleteIfExists(staging);
+            } catch (IOException ignored) {
+                // as above
+            }
+            String what = command != null ? command : "write";
+            if (e instanceof DexIO.NotADexFile) {
+                throw new DexIO.NotADexFile("the " + what + " output does not read back ("
+                        + e.getMessage() + ") — no output was written to '" + dest + "'");
+            }
+            throw new UsageException("the " + what + " output does not read back ("
+                    + e.getMessage() + ") — no output was written to '" + dest + "'");
+        }
+        try {
+            try {
+                Files.move(staging, dest, StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(staging, dest, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException e) {
+            try {
+                Files.deleteIfExists(staging);
+            } catch (IOException ignored) {
+                // fall through to the usage error
+            }
+            throw new UsageException("could not move the verified output into place: "
+                    + e.getMessage());
+        }
     }
 
     private static boolean isZip(byte[] data) {
@@ -1552,67 +1610,13 @@ final class Commands {
         // the scanned model is what was read, before the ops touched it
         OdexScan scan = scanModel(rr.dex, rr.version, rr.api, era);
         boolean overridden = guardAmbiguousWrite(scan, wo, allowAmbiguous, "patch");
-        // F-15: the patch output is verified before it replaces anything.
-        // The rewritten model is written to a temp sibling, read back with
-        // the same deep reader (this catches an invalid model such as a
-        // native method carrying code — the README's flip-NATIVE +
-        // replace-body pair produced exactly that with exit 0), and only
-        // then moved onto the target path. A failed verification deletes
-        // the temp file and errors; the target (possibly the input) keeps
-        // its previous bytes.
-        Path dest = Path.of(path);
-        Path staging = dest.resolveSibling(dest.getFileName() + ".patch-staging");
-        writeDex(staging.toString(), wo.opts(), patched, rr.version,
+        // F-15: writeDex verifies its own output (writes to a staging
+        // sibling, reads it back with the deep reader, and only then moves
+        // it onto the target) — a patch whose model is invalid (e.g. a
+        // method left NATIVE/ABSTRACT while carrying code) fails with a
+        // structured error and leaves the target untouched.
+        writeDex(path, wo.opts(), patched, rr.version,
                 scan.ambiguousOps(), scan.ambiguousBytes(), "patch");
-        byte[] written;
-        try {
-            written = readFile(staging.toString());
-        } catch (RuntimeException e) {
-            try {
-                Files.deleteIfExists(staging);
-            } catch (IOException ignored) {
-                // the staging file stays behind; the error below is the
-                // important part
-            }
-            throw new UsageException("patch output could not be re-read for verification: "
-                    + e.getMessage());
-        }
-        try {
-            readAny(written, apiOverride, era, true);
-        } catch (RuntimeException e) {
-            // F-15: a write the reader refuses must not exit 0 — the README's
-            // flip-NATIVE + replace-body pair produced a dex the deep read
-            // rejects (a native method carrying code). No output is kept.
-            try {
-                Files.deleteIfExists(staging);
-            } catch (IOException ignored) {
-                // as above
-            }
-            if (e instanceof DexIO.NotADexFile) {
-                throw new DexIO.NotADexFile("patch produced a dex that cannot be read back ("
-                        + e.getMessage() + ") — the resulting model is invalid (e.g. a method "
-                        + "left NATIVE/ABSTRACT while carrying code, or the reverse); no output "
-                        + "was written to '" + dest + "'");
-            }
-            throw new UsageException("patch produced a dex that cannot be read back ("
-                    + e.getMessage() + ") — no output was written to '" + dest + "'");
-        }
-        try {
-            try {
-                Files.move(staging, dest, StandardCopyOption.REPLACE_EXISTING,
-                        StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(staging, dest, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } catch (IOException e) {
-            try {
-                Files.deleteIfExists(staging);
-            } catch (IOException ignored) {
-                // fall through to the usage error
-            }
-            throw new UsageException("could not move the verified patch output into place: "
-                    + e.getMessage());
-        }
 
         List<Object> opResults = new ArrayList<>();
         for (int i = 0; i < ops.size(); i++) {
