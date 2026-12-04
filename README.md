@@ -170,8 +170,11 @@ Worth knowing:
   version it was converted from (just a one-bit flags field: 0 = the source was a 035,
   1 = later), and dex037 (introduced in API 24) covers the cdex era with room to spare.
   The JSON's `version_from`/`version_to` always tell you what actually happened.
-* The result reports a `matched` count per op. `matched: 0` means the op found nothing —
-  almost always a name typo (the explanatory note is only attached when something actually
+* The result reports a `matched` count per op — two same-type ops report
+  their own counts, and a definition rename counts for the op that
+  requested it (renaming an unreferenced method or field reports ≥ 1).
+  `matched: 0` means that op found nothing — almost always a name typo
+  (the explanatory note is only attached when something actually
   matched 0; a fully-matching patch carries no note).
 
 ## Honest limits

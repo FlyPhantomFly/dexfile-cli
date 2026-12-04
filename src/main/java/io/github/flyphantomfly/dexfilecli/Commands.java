@@ -31,6 +31,7 @@ import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -1543,9 +1544,14 @@ final class Commands {
         }
 
         List<Object> opResults = new ArrayList<>();
-        for (Map<String, Object> op : ops) {
+        for (int i = 0; i < ops.size(); i++) {
+            Map<String, Object> op = ops.get(i);
             String type = String.valueOf(op.get("op"));
-            opResults.add(Json.obj("op", type, "matched", rewriter.matched.getOrDefault(type, 0)));
+            // F-16: per-op matched — two same-type ops report their own
+            // counts, and definition renames (which only bump rename-def)
+            // are counted for the op that requested them
+            opResults.add(Json.obj("op", type, "matched",
+                    rewriter.matchedByOp.getOrDefault(op, 0)));
         }
         boolean anyZero = opResults.stream().anyMatch(
                 r -> ((Number) ((Map<String, Object>) r).getOrDefault("matched", 0)).longValue() == 0);
@@ -1688,12 +1694,21 @@ final class Commands {
 
     private static final class OpRewriter extends DexRewriter {
         private final List<Map<String, Object>> ops;
-        final Map<String, Integer> matched = new HashMap<>();
+        // F-16: matched counts per OP INDEX (the map keyed by op TYPE made
+        // two same-type ops share one count — the second of two
+        // replace-const-string ops could never report 0). Identity keys:
+        // every bump site iterates the same Map instances held in `ops`.
+        final Map<Map<String, Object>, Integer> matchedByOp = new HashMap<>();
+        /** op identity → index in ops (F-16). */
+        private final Map<Map<String, Object>, Integer> opIndexOf = new IdentityHashMap<>();
         /** class rename map: old dotted name → new dotted name (C1). */
         private final Map<String, String> classRenames = new LinkedHashMap<>();
 
         OpRewriter(List<Map<String, Object>> ops) {
             this.ops = ops;
+            for (int i = 0; i < ops.size(); i++) {
+                opIndexOf.put(ops.get(i), i);
+            }
             for (Map<String, Object> op : ops) {
                 if ("rename".equals(op.get("op")) && "class".equals(op.get("target"))) {
                     classRenames.put(String.valueOf(op.get("class")),
@@ -1720,8 +1735,12 @@ final class Commands {
             return renamed.equals(type.getName()) ? type : TypeId.ofName(renamed);
         }
 
-        private void bump(String type) {
-            matched.merge(type, 1, Integer::sum);
+        /** F-16: one match counts for the op that produced it, by index. */
+        private void bump(Map<String, Object> op) {
+            Integer idx = opIndexOf.get(op);
+            if (idx != null) {
+                matchedByOp.merge(op, 1, Integer::sum);
+            }
         }
 
         private boolean matches(Map<String, Object> op, String key, String expected) {
@@ -1746,7 +1765,7 @@ final class Commands {
                     String old = String.valueOf(op.get("old"));
                     if (old.equals(result)) {
                         result = String.valueOf(op.get("new"));
-                        bump("replace-const-string");
+                        bump(op);
                     }
                 }
             }
@@ -1759,7 +1778,7 @@ final class Commands {
             for (Map<String, Object> op : opsOf("rename")) {
                 if ("class".equals(op.get("target")) && matches(op, "class", value.getName())) {
                     result = TypeId.ofName(String.valueOf(op.get("new_name")));
-                    bump("rename");
+                    bump(op);
                 }
             }
             return result;
@@ -1777,7 +1796,7 @@ final class Commands {
                     // call site points at a class that no longer exists
                     result = MethodId.of(retargetClass(value.getDeclaringClass()),
                             String.valueOf(op.get("new_name")), value.getProto());
-                    bump("rename");
+                    bump(op);
                 }
             }
             for (Map<String, Object> op : opsOf("retarget-invoke")) {
@@ -1787,7 +1806,7 @@ final class Commands {
                     result = MethodId.of(retargetClass(
                             TypeId.ofName(String.valueOf(op.get("to_class")))),
                             value.getName(), value.getProto());
-                    bump("retarget-invoke");
+                    bump(op);
                 }
             }
             if (result == value) {
@@ -1811,7 +1830,7 @@ final class Commands {
                     // C1: the declaring class must be the RENAMED class
                     result = FieldId.of(retargetClass(value.getDeclaringClass()),
                             String.valueOf(op.get("new_name")), value.getType());
-                    bump("rename");
+                    bump(op);
                 }
             }
             if (result == value) {
@@ -1839,7 +1858,7 @@ final class Commands {
                             result.getReturnType(), result.getParameters(), result.getAccessFlags(),
                             result.getHiddenApiFlags(), result.getImplementation(),
                             result.getAnnotations());
-                    bump("rename-def");
+                    bump(op);
                 }
             }
             for (Map<String, Object> op : opsOf("flip-flags")) {
@@ -1853,7 +1872,7 @@ final class Commands {
                     result = MethodDef.unchecked(result.getName(), result.getReturnType(),
                             result.getParameters(), flags, result.getHiddenApiFlags(),
                             result.getImplementation(), result.getAnnotations());
-                    bump("flip-flags");
+                    bump(op);
                 }
             }
             for (Map<String, Object> op : opsOf("replace-method-body")) {
@@ -1901,7 +1920,7 @@ final class Commands {
                                 result.getParameters(), result.getAccessFlags(),
                                 result.getHiddenApiFlags(), parsed.getImplementation(),
                                 result.getAnnotations());
-                        bump("replace-method-body");
+                        bump(op);
                     } catch (RuntimeException e) {
                         throw new UsageException("replace-method-body smali parse failed for '"
                                 + value.getName() + "': " + e.getMessage());
@@ -1924,7 +1943,7 @@ final class Commands {
                     result = FieldDef.of(String.valueOf(op.get("new_name")), result.getType(),
                             result.getAccessFlags(), result.getHiddenApiFlags(),
                             result.getInitialValue(), result.getAnnotations());
-                    bump("rename-def");
+                    bump(op);
                 }
             }
             for (Map<String, Object> op : opsOf("flip-flags")) {
@@ -1937,7 +1956,7 @@ final class Commands {
                     result = FieldDef.of(result.getName(), result.getType(), flags,
                             result.getHiddenApiFlags(), result.getInitialValue(),
                             result.getAnnotations());
-                    bump("flip-flags");
+                    bump(op);
                 }
             }
             return result;
@@ -1958,7 +1977,7 @@ final class Commands {
                     result = ClassDef.of(result.getType(), flags, result.getSuperclass(),
                             result.getInterfaces(), result.getSourceFile(), result.getFields(),
                             result.getMethods(), result.getAnnotations());
-                    bump("flip-flags");
+                    bump(op);
                 }
             }
             return result;

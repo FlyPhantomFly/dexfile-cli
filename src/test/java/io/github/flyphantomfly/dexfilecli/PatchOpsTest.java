@@ -282,7 +282,10 @@ class PatchOpsTest {
             assertTrue(String.valueOf(e.getMessage()).length() > 5);
         }
 
-        // the well-formed variant still matches
+        // the well-formed variant still matches; F-16 counts per OP, and a
+        // rename op now counts both its rewritten call site (A→B.foo) and
+        // the definition rename itself, so op[0] reports 2 (was 1 under the
+        // per-type map, which silently ignored the rename-def bump)
         Path opsPath = dir.resolve("ok.json");
         Files.writeString(opsPath, """
                 [{"op": "rename", "target": "method", "class": "com.poc.B", "name": "foo", "new_name": "renamedFoo"},
@@ -290,6 +293,7 @@ class PatchOpsTest {
                 """, StandardCharsets.UTF_8);
         Map<String, Object> result = Commands.patch(dexPath.toString(), opsPath.toString(),
                 dir.resolve("ok.dex").toString(), null, null, false);
-        assertEquals(1, ((Number) ((Map<?, ?>) ((List<?>) result.get("ops")).get(0)).get("matched")).intValue());
+        assertEquals(2, ((Number) ((Map<?, ?>) ((List<?>) result.get("ops")).get(0)).get("matched")).intValue(),
+                "1 call-site rename + 1 definition rename");
     }
 }
