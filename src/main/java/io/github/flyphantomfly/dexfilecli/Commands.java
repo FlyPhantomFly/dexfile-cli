@@ -23,8 +23,10 @@ import com.v7878.dex.smali.SmaliIO;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.HashMap;
@@ -1478,8 +1480,67 @@ final class Commands {
         // the scanned model is what was read, before the ops touched it
         OdexScan scan = scanModel(rr.dex, rr.version, rr.api, era);
         boolean overridden = guardAmbiguousWrite(scan, wo, allowAmbiguous, "patch");
-        writeDex(path, wo.opts(), patched, rr.version,
+        // F-15: the patch output is verified before it replaces anything.
+        // The rewritten model is written to a temp sibling, read back with
+        // the same deep reader (this catches an invalid model such as a
+        // native method carrying code — the README's flip-NATIVE +
+        // replace-body pair produced exactly that with exit 0), and only
+        // then moved onto the target path. A failed verification deletes
+        // the temp file and errors; the target (possibly the input) keeps
+        // its previous bytes.
+        Path dest = Path.of(path);
+        Path staging = dest.resolveSibling(dest.getFileName() + ".patch-staging");
+        writeDex(staging.toString(), wo.opts(), patched, rr.version,
                 scan.ambiguousOps(), scan.ambiguousBytes(), "patch");
+        byte[] written;
+        try {
+            written = readFile(staging.toString());
+        } catch (RuntimeException e) {
+            try {
+                Files.deleteIfExists(staging);
+            } catch (IOException ignored) {
+                // the staging file stays behind; the error below is the
+                // important part
+            }
+            throw new UsageException("patch output could not be re-read for verification: "
+                    + e.getMessage());
+        }
+        try {
+            readAny(written, apiOverride, era, true);
+        } catch (RuntimeException e) {
+            // F-15: a write the reader refuses must not exit 0 — the README's
+            // flip-NATIVE + replace-body pair produced a dex the deep read
+            // rejects (a native method carrying code). No output is kept.
+            try {
+                Files.deleteIfExists(staging);
+            } catch (IOException ignored) {
+                // as above
+            }
+            if (e instanceof DexIO.NotADexFile) {
+                throw new DexIO.NotADexFile("patch produced a dex that cannot be read back ("
+                        + e.getMessage() + ") — the resulting model is invalid (e.g. a method "
+                        + "left NATIVE/ABSTRACT while carrying code, or the reverse); no output "
+                        + "was written to '" + dest + "'");
+            }
+            throw new UsageException("patch produced a dex that cannot be read back ("
+                    + e.getMessage() + ") — no output was written to '" + dest + "'");
+        }
+        try {
+            try {
+                Files.move(staging, dest, StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(staging, dest, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException e) {
+            try {
+                Files.deleteIfExists(staging);
+            } catch (IOException ignored) {
+                // fall through to the usage error
+            }
+            throw new UsageException("could not move the verified patch output into place: "
+                    + e.getMessage());
+        }
 
         List<Object> opResults = new ArrayList<>();
         for (Map<String, Object> op : ops) {
@@ -1784,7 +1845,11 @@ final class Commands {
             for (Map<String, Object> op : opsOf("flip-flags")) {
                 if (op.containsKey("method") && matches(op, "class", ownerName())
                         && matches(op, "method", value.getName())) {
-                    int flags = applyFlags(value.getAccessFlags(), op);
+                    // F-18: fold over result's flags — a second flip op
+                    // on the same method started from the ORIGINAL flags
+                    // and undid the first (clear FINAL then set STATIC
+                    // produced public static final)
+                    int flags = applyFlags(result.getAccessFlags(), op);
                     result = MethodDef.unchecked(result.getName(), result.getReturnType(),
                             result.getParameters(), flags, result.getHiddenApiFlags(),
                             result.getImplementation(), result.getAnnotations());
@@ -1816,21 +1881,26 @@ final class Commands {
                         if (!body.startsWith(".method ")) {
                             // the vendored Smali (upstream main) parses full methods
                             // only — wrap a bare body fragment in a synthetic frame
-                            body = ".method public synthetic " + value.getName()
-                                    + value.getProto().getDescriptor() + "\n"
+                            // (F-15: the frame carries result's name/proto so a
+                            // rename op in the same pass survives)
+                            body = ".method public synthetic " + result.getName()
+                                    + result.getProto().getDescriptor() + "\n"
                                     + body + "\n.end method";
                         }
                         MethodDef parsed = SmaliIO.parseMethod(body);
-                        // N3: the frame's access flags are scaffolding — the
-                        // ORIGINAL access flags are preserved (reproduced: a bare
-                        // fragment replaced 'public static' with 'public
-                        // synthetic', silently breaking static call sites).
-                        // Changing flags is flip-flags' job; hidden-API flags
-                        // were already preserved (the smali cannot express them).
-                        result = MethodDef.unchecked(parsed.getName(), parsed.getReturnType(),
-                                parsed.getParameters(), value.getAccessFlags(),
-                                value.getHiddenApiFlags(), parsed.getImplementation(),
-                                parsed.getAnnotations());
+                        // N3: the frame's access flags are scaffolding — the flags
+                        // accumulated by the earlier ops in THIS pass (result)
+                        // are what survive: building from value's flags made the
+                        // README's own flip-NATIVE+replace-body pair write a
+                        // native method WITH code (a dex the reader refuses).
+                        // Changing flags is flip-flags' job; hidden-API flags and
+                        // the smali-inexpressible metadata come from result too
+                        // (F-19: the parsed frame's empty parameter list used to
+                        // drop parameter names and parameter annotations).
+                        result = MethodDef.unchecked(result.getName(), result.getReturnType(),
+                                result.getParameters(), result.getAccessFlags(),
+                                result.getHiddenApiFlags(), parsed.getImplementation(),
+                                result.getAnnotations());
                         bump("replace-method-body");
                     } catch (RuntimeException e) {
                         throw new UsageException("replace-method-body smali parse failed for '"
@@ -1860,7 +1930,10 @@ final class Commands {
             for (Map<String, Object> op : opsOf("flip-flags")) {
                 if (op.containsKey("field") && matches(op, "class", ownerName())
                         && matches(op, "field", value.getName())) {
-                    int flags = applyFlags(value.getAccessFlags(), op);
+                    // F-18: fold over result's flags — starting from
+                    // value's made the second op on the same field undo
+                    // the first
+                    int flags = applyFlags(result.getAccessFlags(), op);
                     result = FieldDef.of(result.getName(), result.getType(), flags,
                             result.getHiddenApiFlags(), result.getInitialValue(),
                             result.getAnnotations());
@@ -1879,7 +1952,9 @@ final class Commands {
             for (Map<String, Object> op : opsOf("flip-flags")) {
                 if (!op.containsKey("method") && !op.containsKey("field")
                         && matches(op, "class", value.getType().getName())) {
-                    int flags = applyFlags(value.getAccessFlags(), op);
+                    // F-18: fold over result's flags — two class-level
+                    // ops used to keep only the last one
+                    int flags = applyFlags(result.getAccessFlags(), op);
                     result = ClassDef.of(result.getType(), flags, result.getSuperclass(),
                             result.getInterfaces(), result.getSourceFile(), result.getFields(),
                             result.getMethods(), result.getAnnotations());
