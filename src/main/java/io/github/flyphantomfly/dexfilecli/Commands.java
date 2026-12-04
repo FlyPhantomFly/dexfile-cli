@@ -1774,6 +1774,29 @@ final class Commands {
 
         @Override
         public TypeId rewriteTypeId(TypeId value) {
+            // F-17: array types carry the class name in their element —
+            // strip the dimensions, rename the element type, re-wrap. The
+            // exact-name match still applies (an element is renamed only
+            // when its own name is the op's class), and primitive arrays
+            // match nothing. Every type-id occurrence reaches this hook:
+            // field types, proto params/returns, annotations, const-class,
+            // check-cast, new-instance, instance-of, new-array.
+            if (value.isArray()) {
+                String elementDescriptor = value.getDescriptor()
+                        .substring(value.getArrayDepth());
+                if (elementDescriptor.startsWith("L")) {
+                    TypeId element = TypeId.of(elementDescriptor);
+                    TypeId renamedElement = renamedPlain(element);
+                    if (!renamedElement.equals(element)) {
+                        return renamedElement.array(value.getArrayDepth());
+                    }
+                }
+                return value;
+            }
+            return renamedPlain(value);
+        }
+
+        private TypeId renamedPlain(TypeId value) {
             TypeId result = value;
             for (Map<String, Object> op : opsOf("rename")) {
                 if ("class".equals(op.get("target")) && matches(op, "class", value.getName())) {
