@@ -54,9 +54,10 @@ is fine.
 
 **The jar is reproducible:** entry timestamps are fixed and entry order is stable
 (set explicitly in the build), so rebuilding a tagged release reproduces the released
-artifact's sha256 byte-for-byte. Rebuilding v0.4.0 gives
-`0ab7c4a2a5e667f094a16de466707aca8188f36c0b8ee4c7d71e310fb248f2be`. Build on Linux (a
-Windows build differs in the zip "made by" platform byte).
+artifact's sha256 byte-for-byte. Rebuilding v0.4.0 gave
+`0ab7c4a2a5e667f094a16de466707aca8188f36c0b8ee4c7d71e310fb248f2be`; rebuilding v0.5.0
+gives `8481bd40c3e0381ac2ec18e4ac3802acfd692f40658b06b9e3e19c62dca5a13a` (both on Linux — a Windows build differs in the zip "made by"
+platform byte).
 
 **Dependencies:** `DexFile` and `Smali` are currently **vendored** at upstream `dev`
 @ `b0a4837` (unreleased: the Android 7.x lambda opcodes — `invoke-lambda`,
@@ -180,7 +181,7 @@ Worth knowing:
 ## Honest limits
 
 * This CLI is a thin shell; all format capability comes from DexFile. This repo has a
-  test suite (41 JUnit tests, `sh gradlew test`) plus the wrapper-side suite over
+  test suite (72 JUnit tests, `sh gradlew test`) plus the wrapper-side suite over
   `~/tools`, but no test run makes your particular file a verified case — if you convert
   or patch something you care about, sanity-check it (compare `info` counts before/after,
   then decompile the result before you trust it).
