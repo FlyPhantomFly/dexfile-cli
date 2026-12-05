@@ -1048,16 +1048,21 @@ final class Commands {
         // treated garbage as extracted dex. An unreadable blob writes
         // nothing; the caller decides how to report it (the bare input
         // path fails not_a_dex, a zip entry is skipped with that reason).
+        Map<String, Object> info;
         try {
             // shallow read: extract only needs the section counts for its report
             ReadResult rr = readAny(data, apiOverride, era, false);
-            writeFile(path, data);
-            Map<String, Object> info = Json.obj("version", rr.version.name(),
-                    "classes", rr.cache.getClasses().size());
-            out.add(Json.obj("name", name, "path", path, "info", info));
+            info = Json.obj("version", rr.version.name(), "classes", rr.cache.getClasses().size());
         } catch (RuntimeException e) {
-            // not written; nothing added to out
+            // not dex content: not written, nothing added to out
+            return out;
         }
+        // F-45: the write is OUTSIDE the catch above. It shared that catch in
+        // 0.5.0, so a write that failed (the target is a directory, the folder
+        // is read-only, the disk is full) was reported as "not a dex" — kind
+        // not_a_dex, rc 3 — instead of the usage error 0.4.0 gave.
+        writeFile(path, data);
+        out.add(Json.obj("name", name, "path", path, "info", info));
         return out;
     }
 

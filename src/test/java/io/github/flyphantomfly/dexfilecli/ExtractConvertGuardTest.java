@@ -38,6 +38,10 @@ import static org.junit.jupiter.api.Assertions.*;
  * - F-22: a duplicate entry was recorded in duplicate_entry/written_as
  *   even when the size cap skipped it, and a bare .dex input was read
  *   fully before the cap was applied.
+ *
+ * F-45 (2026-12-04 review), verified live against the 0.5.0 CLI: a write
+ * failure during extract was reported as not_a_dex (rc 3) because the read
+ * and the write shared one catch.
  */
 class ExtractConvertGuardTest {
 
@@ -328,6 +332,71 @@ class ExtractConvertGuardTest {
         assertTrue(elapsedMs < 5000,
                 "the cap must be checked before the full read took " + elapsedMs + " ms");
         assertFalse(Files.exists(dir.resolve("o")));
+    }
+
+    // ── F-45 (2026-12-04 review) ──────────────────────────────────────────
+    // extract wrapped the dex read AND the file write in one catch, so a
+    // write that failed was reported as "not a dex" (kind not_a_dex, rc 3).
+    // 0.4.0 said "cannot write ...: Is a directory" as a usage error (rc 2).
+
+    @Test
+    void extractWriteFailureOfABareDexIsAUsageErrorNotNotADex(@TempDir Path dir) throws Exception {
+        Path in = dir.resolve("A.dex");
+        Files.write(in, tinyDex());
+        Path out = dir.resolve("out");
+        Files.createDirectories(out.resolve("A.dex")); // the target path is a directory
+        Commands.UsageException e = assertThrows(Commands.UsageException.class,
+                () -> Commands.extract(in.toString(), out.toString(), null, null, 256));
+        assertTrue(String.valueOf(e.getMessage()).contains("cannot write"), e.getMessage());
+        assertTrue(e.getMessage().contains("A.dex"), e.getMessage());
+        assertFalse(e.getMessage().contains("not a dex"), e.getMessage());
+    }
+
+    @Test
+    void extractWriteFailureInsideAZipIsAUsageErrorToo(@TempDir Path dir) throws Exception {
+        Path zip = dir.resolve("app.apk");
+        try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(zip))) {
+            z.putNextEntry(new ZipEntry("classes.dex"));
+            z.write(tinyDex());
+            z.closeEntry();
+        }
+        Path out = dir.resolve("out");
+        Files.createDirectories(out.resolve("classes.dex"));
+        Commands.UsageException e = assertThrows(Commands.UsageException.class,
+                () -> Commands.extract(zip.toString(), out.toString(), null, null, 256));
+        assertTrue(String.valueOf(e.getMessage()).contains("cannot write"), e.getMessage());
+    }
+
+    @Test
+    void anUnreadableBlobStillFailsNotADexWhenItsTargetPathIsBlocked(@TempDir Path dir)
+            throws Exception {
+        // the read decides first: a blob that is not dex content is never written,
+        // so the blocked path is never touched and the answer stays not_a_dex
+        Path garbage = dir.resolve("garbage.bin");
+        byte[] random = new byte[200];
+        new java.util.Random(7).nextBytes(random);
+        Files.write(garbage, random);
+        Path out = dir.resolve("out");
+        Files.createDirectories(out.resolve("garbage.bin.dex"));
+        assertThrows(DexIO.NotADexFile.class,
+                () -> Commands.extract(garbage.toString(), out.toString(), null, null, 256));
+    }
+
+    @Test
+    void anOrdinaryExtractStillWritesTheDexAndReportsIt(@TempDir Path dir) throws Exception {
+        Path in = dir.resolve("A.dex");
+        byte[] dex = tinyDex();
+        Files.write(in, dex);
+        Path out = dir.resolve("out");
+        Map<String, Object> result = Commands.extract(in.toString(), out.toString(), null, null, 256);
+        assertEquals(1, result.get("dex_count"));
+        assertArrayEquals(dex, Files.readAllBytes(out.resolve("A.dex")));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> first = (Map<String, Object>) ((List<Object>) result.get("dex_files")).get(0);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> info = (Map<String, Object>) first.get("info");
+        assertEquals(1, info.get("classes"));
+        assertEquals("DEX035", info.get("version"));
     }
 
     private static List<String> listDir(Path dir) {
