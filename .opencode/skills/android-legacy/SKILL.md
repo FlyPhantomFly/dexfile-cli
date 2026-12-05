@@ -22,7 +22,7 @@ are in `tests/AndroidLegacy-main/dex/`:
 The `img/` and `sdk/` directories (ROM dumps and old SDK zips, ~550 MB total) are the
 source material these dexes came from. dexfile-cli does not read them; leave them alone.
 
-## Verified facts (2026-11-22 on v0.1.9; `info`/`convert` re-checked 2026-11-30 on v0.3.0)
+## Verified facts (re-checked 2026-12-05 on the 0.5.0 build from pass2-fixes: the four info counts, the convert rows and the scan odex counts all re-run)
 
 From `info` on the four files:
 

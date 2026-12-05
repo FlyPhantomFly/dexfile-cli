@@ -32,7 +32,7 @@ decompile, and third-party tools mislead:
 - the dev-branch DexFile (which models `InstructionN0ci` / 20bc-40sc and ships the smali
   printer) reads the same empty bodies — this corpus does not exercise those formats.
 
-## What works (verified 2026-11-21 on v0.1.7; `info` re-checked 2026-11-30 on v0.3.0)
+## What works (re-checked 2026-12-05 on the 0.5.0 build from pass2-fixes: every row of the table re-run on the 0.5.0 build)
 
 | Task | Command | Notes |
 | --- | --- | --- |
