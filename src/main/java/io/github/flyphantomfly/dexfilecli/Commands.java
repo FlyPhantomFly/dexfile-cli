@@ -1630,11 +1630,20 @@ final class Commands {
             // F-16: per-op matched — two same-type ops report their own
             // counts, and definition renames (which only bump rename-def)
             // are counted for the op that requested them
-            opResults.add(Json.obj("op", type, "matched",
-                    rewriter.matchedByOp.getOrDefault(op, 0)));
+            Map<String, Object> opResult = Json.obj("op", type, "matched",
+                    rewriter.matchedByOp.getOrDefault(op, 0));
+            List<String> notSelected = rewriter.leftAlone.get(op);
+            if (notSelected != null) {
+                // F-49: same-named methods this op's .method header did not select
+                opResult.put("left_alone", notSelected);
+            }
+            opResults.add(opResult);
         }
         boolean anyZero = opResults.stream().anyMatch(
                 r -> ((Number) ((Map<String, Object>) r).getOrDefault("matched", 0)).longValue() == 0);
+        boolean headerMissed = opResults.stream().anyMatch(
+                r -> ((Number) ((Map<String, Object>) r).getOrDefault("matched", 0)).longValue() == 0
+                        && ((Map<String, Object>) r).containsKey("left_alone"));
         Map<String, Object> out = Json.obj(
                 "in", input,
                 "out", path,
@@ -1642,7 +1651,9 @@ final class Commands {
                 "version_to", target.name(),
                 "ops", opResults);
         if (anyZero) {
-            out.put("note", "matched=0 means the op found nothing — check class/method names");
+            out.put("note", "matched=0 means the op found nothing — check class/method names"
+                    + (headerMissed ? "; a replace-method-body block's .method header must name "
+                    + "the signature of the method it replaces (see left_alone)" : ""));
         }
         attachScan(out, scan, overridden);
         return out;
@@ -1778,7 +1789,13 @@ final class Commands {
         // two same-type ops share one count — the second of two
         // replace-const-string ops could never report 0). Identity keys:
         // every bump site iterates the same Map instances held in `ops`.
-        final Map<Map<String, Object>, Integer> matchedByOp = new HashMap<>();
+        // F-46: it really is an IdentityHashMap now. It was a HashMap, which
+        // compares the op maps by CONTENT, so two ops with the same fields
+        // shared one counter and the second (which can never find anything,
+        // the first already rewrote it) reported matched 1.
+        final Map<Map<String, Object>, Integer> matchedByOp = new IdentityHashMap<>();
+        /** F-49: per op, the signatures of same-named methods its .method header did not select. */
+        final Map<Map<String, Object>, List<String>> leftAlone = new IdentityHashMap<>();
         /** op identity → index in ops (F-16). */
         private final Map<Map<String, Object>, Integer> opIndexOf = new IdentityHashMap<>();
         /** class rename map: old dotted name → new dotted name (C1). */
@@ -1994,6 +2011,26 @@ final class Commands {
                                         "replace-method-body smali has a .method header "
                                         + "but no body");
                             }
+                            // F-49: the header used to be discarded, so a block
+                            // written for foo(II)V was installed into foo()V (and
+                            // into every other overload named foo) with rc 0 and
+                            // matched 1. The header now names the method it
+                            // replaces: name and descriptor, as the method has them
+                            // before or after this pass's renames. Flags are still
+                            // the existing method's (flip-flags changes those).
+                            String wanted = headerSignature(body.substring(0, headerEnd));
+                            if (wanted == null) {
+                                throw new UsageException("replace-method-body smali has a "
+                                        + ".method header without a name(params)return "
+                                        + "signature: '" + body.substring(0, headerEnd).strip() + "'");
+                            }
+                            String original = value.getName() + value.getProto().getDescriptor();
+                            String current = result.getName() + result.getProto().getDescriptor();
+                            if (!wanted.equals(original) && !wanted.equals(current)) {
+                                leftAlone.computeIfAbsent(op, k -> new ArrayList<>())
+                                        .add(original);
+                                continue;
+                            }
                             body = body.substring(headerEnd + 1).strip();
                         }
                         if (body.endsWith(".end method")) {
@@ -2088,6 +2125,22 @@ final class Commands {
 
         private String ownerName() {
             return currentClass.get();
+        }
+
+        /**
+         * F-49: the {@code name(params)return} token of a smali
+         * {@code .method <flags> name(params)return} line, or null when the line has none.
+         */
+        private static String headerSignature(String headerLine) {
+            String line = headerLine;
+            int comment = line.indexOf('#');
+            if (comment >= 0) {
+                line = line.substring(0, comment);
+            }
+            String[] words = line.strip().split("\\s+");
+            String last = words[words.length - 1];
+            int open = last.indexOf('(');
+            return open > 0 && last.indexOf(')') > open ? last : null;
         }
 
         private int applyFlags(int current, Map<String, Object> op) {

@@ -200,6 +200,158 @@ class PatchOpsTest {
         }
     }
 
+    // ── F-49 (2026-12-04 review) ──────────────────────────────────────────
+    // The .method header of a full block used to be discarded: a block written
+    // for foo(II)V was installed into foo()V, and into every other overload of
+    // the name, with rc 0 and matched 1 (observed live on 0.4.0 and 0.5.0: the
+    // untouched foo()V came back with the new block's .registers).
+
+    /** O has two methods named foo: a public final foo()V and a public foo(II)V. */
+    private static Dex overloadFixture() {
+        ClassDef o = ClassBuilder.build(TypeId.of("Lcom/poc/O;"), cb -> cb
+                .withFlags(AccessFlag.PUBLIC)
+                .withSuperclass(TypeId.OBJECT)
+                .withMethodBody("foo", ProtoId.of(TypeId.V),
+                        AccessFlag.PUBLIC.value() | AccessFlag.FINAL.value(), 2,
+                        code -> code.const_string(0, "zero-arg-body").return_void())
+                .withMethodBody("foo", ProtoId.of(TypeId.V, TypeId.I, TypeId.I),
+                        AccessFlag.PUBLIC.value(), 4,
+                        code -> code.const_string(0, "two-arg-body").return_void()));
+        return Dex.of(o);
+    }
+
+    private static final String NEW_TWO_ARG = ".method public static foo(II)V\n"
+            + "    .registers 5\n"
+            + "    const-string v0, \"NEW-two\"\n"
+            + "    return-void\n"
+            + ".end method";
+
+    private static Map<String, Object> patchOverloads(Path dir, Dex dex, String name, Object... ops)
+            throws Exception {
+        Path dexPath = dir.resolve("in_" + name + ".dex");
+        Files.write(dexPath, DexIO.write(WriteOptions.defaultOptions()
+                .withDexVersion(DexVersion.DEX035).withTargetApi(21).withTargetForArt(true), dex));
+        Path opsPath = dir.resolve(name + ".json");
+        Files.writeString(opsPath, Json.encode(List.of(ops)), StandardCharsets.UTF_8);
+        return Commands.patch(dexPath.toString(), opsPath.toString(),
+                dir.resolve(name + ".dex").toString(), null, null, false);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> methodOf(Path dex, String descriptor) {
+        Map<String, Object> outline = Commands.outline(dex.toString(), "com.poc.O", null, null);
+        return ((List<Map<String, Object>>) outline.get("methods")).stream()
+                .filter(m -> descriptor.equals(m.get("descriptor"))).findFirst().orElseThrow();
+    }
+
+    private static Object firstOp(Map<String, Object> result, String key) {
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> ops = (List<Map<String, Object>>) result.get("ops");
+        return ops.get(0).get(key);
+    }
+
+    private static String textOf(Path dex) throws Exception {
+        return new String(Files.readAllBytes(dex), StandardCharsets.ISO_8859_1);
+    }
+
+    private static Object replaceBody(String smali) {
+        return Json.obj("op", "replace-method-body", "class", "com.poc.O", "method", "foo", "smali", smali);
+    }
+
+    @Test
+    void aFullBlocksHeaderSelectsTheOverloadItReplaces(@TempDir Path dir) throws Exception {
+        Map<String, Object> result = patchOverloads(dir, overloadFixture(), "sel", replaceBody(NEW_TWO_ARG));
+        assertEquals(1, ((Number) firstOp(result, "matched")).intValue(), result.toString());
+        assertEquals(List.of("foo()V"), firstOp(result, "left_alone"));
+        Path out = dir.resolve("sel.dex");
+        assertEquals(5, ((Number) methodOf(out, "(II)V").get("registers")).intValue(),
+                "the block landed in foo(II)V");
+        assertEquals("public", methodOf(out, "(II)V").get("flags"), "its own flags, not the header's");
+        assertEquals(3, ((Number) methodOf(out, "()V").get("registers")).intValue(),
+                "foo()V keeps its own body (2 locals + this)");
+        assertEquals("public final", methodOf(out, "()V").get("flags"));
+        String text = textOf(out);
+        assertTrue(text.contains("NEW-two"));
+        assertTrue(text.contains("zero-arg-body"), "the other overload's body is untouched");
+    }
+
+    @Test
+    void aHeaderThatNamesNoExistingMethodInstallsNothingAndSaysWhy(@TempDir Path dir) throws Exception {
+        Dex onlyZeroArg = Dex.of(ClassBuilder.build(TypeId.of("Lcom/poc/O;"), cb -> cb
+                .withFlags(AccessFlag.PUBLIC)
+                .withSuperclass(TypeId.OBJECT)
+                .withMethodBody("foo", ProtoId.of(TypeId.V), AccessFlag.PUBLIC.value(), 2,
+                        code -> code.const_string(0, "zero-arg-body").return_void())));
+        Map<String, Object> result = patchOverloads(dir, onlyZeroArg, "none", replaceBody(NEW_TWO_ARG));
+        assertEquals(0, ((Number) firstOp(result, "matched")).intValue(), result.toString());
+        assertEquals(List.of("foo()V"), firstOp(result, "left_alone"));
+        String note = String.valueOf(result.get("note"));
+        assertTrue(note.startsWith("matched=0 means the op found nothing"), note);
+        assertTrue(note.contains(".method header") && note.contains("left_alone"), note);
+        Path out = dir.resolve("none.dex");
+        assertEquals(3, ((Number) methodOf(out, "()V").get("registers")).intValue(),
+                "unchanged: 2 locals + this, not the block's 5");
+        assertFalse(textOf(out).contains("NEW-two"), "the block was installed nowhere");
+    }
+
+    @Test
+    void aMatchingHeaderStillReplacesAndKeepsTheMethodsFlags(@TempDir Path dir) throws Exception {
+        // the header's flags and a trailing comment do not matter; its name and signature do
+        String block = ".method public static foo()V # copied from the decompile\n"
+                + "    .registers 3\n    const-string v0, \"NEW-zero\"\n    return-void\n.end method";
+        Dex onlyFinal = Dex.of(ClassBuilder.build(TypeId.of("Lcom/poc/O;"), cb -> cb
+                .withFlags(AccessFlag.PUBLIC)
+                .withSuperclass(TypeId.OBJECT)
+                .withMethodBody("foo", ProtoId.of(TypeId.V),
+                        AccessFlag.PUBLIC.value() | AccessFlag.FINAL.value(), 2,
+                        code -> code.const_string(0, "zero-arg-body").return_void())));
+        Map<String, Object> result = patchOverloads(dir, onlyFinal, "match", replaceBody(block));
+        assertEquals(1, ((Number) firstOp(result, "matched")).intValue(), result.toString());
+        assertNull(firstOp(result, "left_alone"), "nothing was skipped, so nothing is listed");
+        assertNull(result.get("note"));
+        Path out = dir.resolve("match.dex");
+        assertEquals(3, ((Number) methodOf(out, "()V").get("registers")).intValue());
+        assertEquals("public final", methodOf(out, "()V").get("flags"));
+        assertTrue(textOf(out).contains("NEW-zero"));
+    }
+
+    @Test
+    void aBareFragmentStillReplacesEveryOverloadOfTheName(@TempDir Path dir) throws Exception {
+        // no header, nothing to select by: the documented name-only behavior stays
+        Map<String, Object> result = patchOverloads(dir, overloadFixture(), "bare",
+                replaceBody(".registers 6\nconst-string v0, \"NEW-bare\"\nreturn-void"));
+        assertEquals(2, ((Number) firstOp(result, "matched")).intValue(), result.toString());
+        assertNull(firstOp(result, "left_alone"));
+        Path out = dir.resolve("bare.dex");
+        assertEquals(6, ((Number) methodOf(out, "()V").get("registers")).intValue());
+        assertEquals(6, ((Number) methodOf(out, "(II)V").get("registers")).intValue());
+    }
+
+    @Test
+    void aHeaderWithoutASignatureIsAUsageError(@TempDir Path dir) throws Exception {
+        Commands.UsageException e = assertThrows(Commands.UsageException.class,
+                () -> patchOverloads(dir, overloadFixture(), "nosig",
+                        replaceBody(".method public foo\n    .registers 2\n    return-void\n.end method")));
+        assertTrue(String.valueOf(e.getMessage()).contains("signature"), e.getMessage());
+    }
+
+    @Test
+    void aHeaderMayNameTheMethodBeforeOrAfterTheSamePassesRenames(@TempDir Path dir) throws Exception {
+        // rename foo -> bar, then replace the body of "foo": the block may be headed with
+        // the name the method has now (bar) or the one the op was written against (foo)
+        for (String name : List.of("bar", "foo")) {
+            Object rename = Json.obj("op", "rename", "target", "method", "class", "com.poc.O",
+                    "name", "foo", "new_name", "bar");
+            Map<String, Object> result = patchOverloads(dir, overloadFixture(), "ren_" + name,
+                    rename, replaceBody(NEW_TWO_ARG.replace("foo(II)V", name + "(II)V")));
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> ops = (List<Map<String, Object>>) result.get("ops");
+            assertEquals(1, ((Number) ops.get(1).get("matched")).intValue(), name + ": " + result);
+            assertEquals(List.of("foo()V"), ops.get(1).get("left_alone"), name);
+            assertTrue(textOf(dir.resolve("ren_" + name + ".dex")).contains("NEW-two"), name);
+        }
+    }
+
     private static int matched(Map<String, Object> result) {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> ops = (List<Map<String, Object>>) result.get("ops");

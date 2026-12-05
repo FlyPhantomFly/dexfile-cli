@@ -67,7 +67,8 @@ public final class Main {
               {"op": "flip-flags", "class": "a.b.C", ["method": "m" | "field": "f"],
                      "set": ["STATIC"], "clear": ["FINAL"]}
               {"op": "replace-method-body", "class": "a.b.C", "method": "m",
-                     "smali": "<body fragment or full .method block; flags are preserved>"}
+                     "smali": "<body fragment, or a full .method block whose header names
+                               the method's own name(params)return; flags are preserved>"}
             """;
 
     record FlagSpec(String name, boolean takesValue) {

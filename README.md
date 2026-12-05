@@ -163,17 +163,12 @@ Worth knowing:
 * `flip-flags` takes standard flag names (`PUBLIC`, `STATIC`, `NATIVE`, …) or `0x…` hex
   values, with `set` and `clear` lists; at class level when you give neither `method` nor
   `field`. Making a method non-`NATIVE` and replacing its body is a common pair.
-* `replace-method-body` accepts a bare body fragment or a full `.method … .end method`
-  block (`SmaliIO.parseMethod`). Only the code is replaced: the method's access flags and
-  hidden-API flags survive the swap (the smali text cannot express them; use `flip-flags`
-  to change flags).
+* `replace-method-body` accepts a bare body fragment or a full `.method … .end method` block (`SmaliIO.parseMethod`). A bare fragment replaces the body of every method with that name. A full block's header must name the method's own `name(params)return` (for example `foo(II)V`), which also picks one overload; its flags and a trailing comment are ignored. A header that fits no method installs nothing: that op reports `matched: 0`, and `left_alone` lists the same-named methods it skipped. Only the code is replaced: the method's access flags and hidden-API flags survive the swap (the smali text cannot express them; use `flip-flags` to change flags).
 * On a cdex input, `patch` re-writes to DEX037, not 035 — cdex doesn't record the dex
   version it was converted from (just a one-bit flags field: 0 = the source was a 035,
   1 = later), and dex037 (introduced in API 24) covers the cdex era with room to spare.
   The JSON's `version_from`/`version_to` always tell you what actually happened.
-* The result reports a `matched` count per op — two same-type ops report
-  their own counts, and a definition rename counts for the op that
-  requested it (renaming an unreferenced method or field reports ≥ 1).
+* The result reports a `matched` count per op — every op reports its own count, even two ops with the same fields (the second of two identical string replacements reports 0), and a definition rename counts for the op that requested it (renaming an unreferenced method or field reports ≥ 1).
   `matched: 0` means that op found nothing — almost always a name typo
   (the explanatory note is only attached when something actually
   matched 0; a fully-matching patch carries no note).

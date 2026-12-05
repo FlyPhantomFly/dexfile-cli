@@ -98,6 +98,53 @@ class PerOpMatchedTest {
                 result.get("note"), "a zero somewhere keeps the explanatory note");
     }
 
+    /** F-46 (2026-12-04 review): the counts were keyed by the op maps in a
+     * HashMap, which compares them by content, so two ops with the same
+     * fields shared one counter and the second, which can never find
+     * anything (the first already rewrote the string), reported matched 1.
+     * Observed live on 0.5.0. */
+    @Test
+    void twoIdenticalConstStringOps_theSecondFindsNothingAndSaysSo(@TempDir Path dir)
+            throws Exception {
+        Path dexPath = dir.resolve("fixture.dex");
+        Files.write(dexPath, DexIO.write(WriteOptions.defaultOptions()
+                .withDexVersion(DexVersion.DEX035).withTargetApi(21).withTargetForArt(true),
+                buildFixture()));
+        Path opsPath = dir.resolve("ops.json");
+        Files.writeString(opsPath, Json.encode(List.of(
+                Json.obj("op", "replace-const-string", "old", "from-b", "new", "NEW-VALUE"),
+                Json.obj("op", "replace-const-string", "old", "from-b", "new", "NEW-VALUE"))),
+                StandardCharsets.UTF_8);
+        Map<String, Object> result = Commands.patch(dexPath.toString(), opsPath.toString(),
+                dir.resolve("p.dex").toString(), null, null, false);
+        assertEquals(1, matched(result, 0), result.toString());
+        assertEquals(0, matched(result, 1), "an identical second op must not share the first's count");
+        assertEquals("matched=0 means the op found nothing — check class/method names",
+                result.get("note"));
+    }
+
+    @Test
+    void identicalOpsAreCountedApartEvenWithAnotherOpBetweenThem(@TempDir Path dir)
+            throws Exception {
+        // ops are counted by identity, not by content: the repeat of op 0 finds nothing
+        // (op 0 already rewrote the string) however many other ops sit between them
+        Path dexPath = dir.resolve("fixture.dex");
+        Files.write(dexPath, DexIO.write(WriteOptions.defaultOptions()
+                .withDexVersion(DexVersion.DEX035).withTargetApi(21).withTargetForArt(true),
+                buildFixture()));
+        Path opsPath = dir.resolve("ops.json");
+        Files.writeString(opsPath, Json.encode(List.of(
+                Json.obj("op", "replace-const-string", "old", "from-b", "new", "X"),
+                Json.obj("op", "replace-const-string", "old", "unreferenced", "new", "Y"),
+                Json.obj("op", "replace-const-string", "old", "from-b", "new", "X"))),
+                StandardCharsets.UTF_8);
+        Map<String, Object> result = Commands.patch(dexPath.toString(), opsPath.toString(),
+                dir.resolve("p.dex").toString(), null, null, false);
+        assertEquals(1, matched(result, 0), result.toString());
+        assertEquals(1, matched(result, 1), result.toString());
+        assertEquals(0, matched(result, 2), "the repeat of op 0 finds nothing, whatever sits between them");
+    }
+
     @Test
     void renamingAnUnreferencedMethod_reportsAtLeastOne(@TempDir Path dir)
             throws Exception {
