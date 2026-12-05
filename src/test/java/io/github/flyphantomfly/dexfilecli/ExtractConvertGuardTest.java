@@ -239,6 +239,51 @@ class ExtractConvertGuardTest {
         assertEquals("too_large", skipped.get(0).get("reason"));
     }
 
+    /** F-48 (2026-12-04 review): the other half of F-22. A duplicate entry
+     * whose bytes are not a dex writes nothing, so it must be skipped as
+     * not_a_dex and never listed in duplicate_entry as "written_as". */
+    @Test
+    void aGarbageDuplicateEntryIsSkippedNotRecordedAsWritten(@TempDir Path dir)
+            throws Exception {
+        byte[] dex = tinyDex();
+        byte[] garbage = new byte[64];
+        new java.util.Random(11).nextBytes(garbage);
+        Path zip = dir.resolve("dup_garbage.apk");
+        Files.write(zip, duplicateEntryZipLyingSize("classes.dex",
+                new byte[][]{dex, garbage}, new long[]{dex.length, garbage.length}));
+
+        Path out = dir.resolve("dg_out");
+        Map<String, Object> result = Commands.extract(zip.toString(), out.toString(),
+                null, null, 256);
+        assertEquals(1, ((Number) result.get("dex_count")).longValue(), result.toString());
+        assertNull(result.get("duplicate_entry"),
+                "nothing was written under a .dup name, so nothing is reported: " + result);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> skipped =
+                (List<Map<String, Object>>) result.get("skipped");
+        assertNotNull(skipped, result.toString());
+        assertEquals(1, skipped.size(), result.toString());
+        assertEquals("not_a_dex", skipped.get(0).get("reason"));
+        assertEquals("classes.dex", skipped.get(0).get("name"));
+        assertEquals(List.of("classes.dex"), listDir(out), "no .dup file on disk");
+    }
+
+    /** F-48, control: a duplicate that IS a dex is written under its .dup name and reported. */
+    @Test
+    void aValidDuplicateEntryIsWrittenUnderADupNameAndReported(@TempDir Path dir)
+            throws Exception {
+        byte[] dex = tinyDex();
+        Path zip = dir.resolve("dup_valid.apk");
+        Files.write(zip, duplicateEntryZipLyingSize("classes.dex",
+                new byte[][]{dex, dex}, new long[]{dex.length, dex.length}));
+        Path out = dir.resolve("dv_out");
+        Map<String, Object> result = Commands.extract(zip.toString(), out.toString(),
+                null, null, 256);
+        assertEquals(2, ((Number) result.get("dex_count")).longValue(), result.toString());
+        assertNotNull(result.get("duplicate_entry"), result.toString());
+        assertTrue(listDir(out).contains("classes.dup1.dex"), listDir(out).toString());
+    }
+
     /** A STORED zip holding same-named entries whose declared sizes can
      * lie (the CRC is computed over the real data; sizes come from the
      * arguments — modeled on CliBehaviorTest.duplicateEntryZip). */

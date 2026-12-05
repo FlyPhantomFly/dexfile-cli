@@ -202,6 +202,30 @@ class PatchCompositionTest {
         assertTrue((flags & AccessFlag.FINAL.value()) == 0, "FINAL cleared by the third op");
     }
 
+    /** F-48 (2026-12-04 review): the method-level half of the F-18 fix was
+     * pinned by nothing — folding over value's flags instead of the
+     * accumulated result left every other test green. */
+    @Test
+    void twoMethodLevelFlagOps_compose(@TempDir Path dir) throws Exception {
+        Path dexPath = writeFixture(dir);
+        Path opsPath = opsFile(dir, List.of(
+                Json.obj("op", "flip-flags", "class", "com.poc.M", "method", "greet",
+                        "set", List.of("FINAL"), "clear", List.of()),
+                Json.obj("op", "flip-flags", "class", "com.poc.M", "method", "greet",
+                        "set", List.of("SYNTHETIC"), "clear", List.of())));
+        Path out = dir.resolve("methodflags.dex");
+        assertDoesNotThrow(() -> Commands.patch(dexPath.toString(), opsPath.toString(),
+                out.toString(), null, null, false));
+        ClassDef cls = readBackClass(out);
+        assertNotNull(cls);
+        int flags = cls.getMethods().stream()
+                .filter(m -> m.getName().equals("greet")).findFirst().orElseThrow()
+                .getAccessFlags();
+        assertTrue((flags & AccessFlag.FINAL.value()) != 0, "the first op must survive");
+        assertTrue((flags & AccessFlag.SYNTHETIC.value()) != 0, "the second op must apply");
+        assertTrue((flags & AccessFlag.PUBLIC.value()) != 0, "flags no op touched stay");
+    }
+
     @Test
     void twoClassLevelFlagOps_compose(@TempDir Path dir) throws Exception {
         Path dexPath = writeFixture(dir);
