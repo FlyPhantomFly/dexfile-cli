@@ -813,8 +813,9 @@ final class Commands {
      * Nested entry names (assets/x.dex) are kept as subdirectories inside the
      * output dir; anything resolving outside it (absolute, "..", backslash,
      * NUL) is skipped and reported in an additive "skipped" key with the
-     * reason ("escapes_out_dir" / "bad_name" / "too_large"). A bare .dex input
-     * still reads whole (one file, same cap as a hard error).
+     * reason ("escapes_out_dir" / "bad_name" / "too_large" / "unreadable_entry"
+     * / "not_a_dex"). A bare .dex input is checked against the cap before it is
+     * read (a hard error), and one that is not dex content fails not_a_dex.
      */
     static Map<String, Object> extract(String input, String outDir, Integer apiOverride, String era,
                                        Integer maxEntryMb) {

@@ -34,7 +34,7 @@ dey013 odex:  version DEX013  target_api  0  detected wrapped@28  classes 2910  
 ```
 
 `target_api -1` / `0` are the pre-release milestone eras, not errors: the read ladder
-pins 009/013 to exactly their own api (`Commands.java:93-95`) rather than climbing to 34.
+pins 009/013 to exactly their own api (`apiLadder` in `Commands.java`) rather than climbing to 34.
 
 From `convert`:
 
@@ -47,7 +47,7 @@ dey006 odex --to 037      -> exit 4 invalid_dex, "cannot write opcode INVOKE_DIR
 ```
 
 The two flat dexes pass through `LegacyRewriter` automatically before any write
-(`toModernIfNeeded`, `Commands.java:332-338`), which is what makes a DEX037 output
+(`toModernIfNeeded` in `Commands.java`), which is what makes a DEX037 output
 possible at all. `--era dalvik` is the cleaner pin for all four files: it locks the
 runtime family on read and write instead of guessing an api level, and `info --scan`
 reports the odex counts (82,959 / 98,498 for the dey pair) with no ambiguity — DEX009/013

@@ -49,7 +49,7 @@ Pin with `--api 28` if you want that interpretation explicitly.
 Do **not** use the README's "13,754 classes / ~330k odex instructions" as an anchor
 for this file — that figure describes the larger multi-part boot vdex used for the
 original verification, not this 19 MB single-part artifact. (2026-12-03: the README
-now anchors on this committed file's verified numbers and marks the larger corpus's
+now anchors on this local file's verified numbers and marks the larger corpus's
 figures as not verifiable here.)
 
 ## Gotchas

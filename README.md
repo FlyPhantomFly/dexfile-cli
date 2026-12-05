@@ -54,10 +54,7 @@ is fine.
 
 **The jar is reproducible:** entry timestamps are fixed and entry order is stable
 (set explicitly in the build), so rebuilding a tagged release reproduces the released
-artifact's sha256 byte-for-byte. Rebuilding v0.4.0 gave
-`0ab7c4a2a5e667f094a16de466707aca8188f36c0b8ee4c7d71e310fb248f2be`; rebuilding v0.5.0
-gives `8481bd40c3e0381ac2ec18e4ac3802acfd692f40658b06b9e3e19c62dca5a13a` (both on Linux — a Windows build differs in the zip "made by"
-platform byte).
+artifact's sha256 byte-for-byte. Rebuilding v0.4.0 gave `0ab7c4a2a5e667f094a16de466707aca8188f36c0b8ee4c7d71e310fb248f2be` (on Linux; a Windows build differs in the zip "made by" platform byte). A release's own hash belongs in its release notes, written when the tag is cut: any source change after that point changes it.
 
 **Dependencies:** `DexFile` and `Smali` are currently **vendored** at upstream `dev`
 @ `b0a4837` (unreleased: the Android 7.x lambda opcodes — `invoke-lambda`,
@@ -76,7 +73,7 @@ java -jar build/libs/dexfile-cli.jar <subcommand> [options]
 | Subcommand | What it does |
 | --- | --- |
 | `info <dex\|container\|vdex>` | version, target API, class/method/field/string counts; `--classes` adds a sorted class list (first 100, or `--limit N`) — and switches to a full-model read, see below |
-| `extract <apk\|dex\|vdex>` | pull every `*.dex` entry into a directory (default `<input>_dex_extract`); entry names that escape the output directory (`..`, absolute) are skipped and reported in `skipped`, never written outside it; duplicate entry names are each written under their own `.dupN` name with a `duplicate_entry` warning (the second no longer silently overwrites the first); entries over `--max-entry-mb` (default 256 MiB) are refused the same way |
+| `extract <apk\|dex\|vdex>` | pull every `*.dex` entry into a directory (default `<input>_dex_extract`); entry names that escape the output directory (`..`, absolute) are skipped and reported in `skipped`, never written outside it; duplicate entry names are each written under their own `.dupN` name with a `duplicate_entry` warning (the second no longer silently overwrites the first); entries over `--max-entry-mb` (default 256 MiB) are refused the same way. `skipped` carries a `reason` per entry: `escapes_out_dir`, `bad_name`, `too_large`, `unreadable_entry` (the zip entry cannot be read) or `not_a_dex` (its bytes are not dex content; nothing is written). A bare input that is not a dex fails with `not_a_dex`, rc 3. A write that fails (the target is a directory, the disk is full) is a usage error, rc 2 |
 | `convert <in> --to 035…041\|cdex001` | read any supported version → write the target version (for cdex/vdex-era content, 037 is the closest standard target — see limits). `cdex001` writes a standalone artifact, not a loadable dex |
 | `patch <dex> --ops <ops.json>` | apply the ops described below |
 | `assemble <smali_file>` | one smali class → dex |
@@ -176,7 +173,7 @@ Worth knowing:
 ## Honest limits
 
 * This CLI is a thin shell; all format capability comes from DexFile. This repo has a
-  test suite (72 JUnit tests, `sh gradlew test`) plus the wrapper-side suite over
+  test suite (JUnit, `sh gradlew test`) plus the wrapper-side suite over
   `~/tools`, but no test run makes your particular file a verified case — if you convert
   or patch something you care about, sanity-check it (compare `info` counts before/after,
   then decompile the result before you trust it).
@@ -185,14 +182,15 @@ Worth knowing:
 * **Odex opcodes are written verbatim — with one guarded exception.** The runtime accepts
   every instruction it supports regardless of the dex version carrying it, so
   `convert`/`patch`/`split` write odex opcodes (odex instructions are enabled on every
-  write) instead of refusing. Verified against the 19 MB Android-12 boot vdex committed in
-  this repo (`tests/boot-framework.vdex`, re-verified on 2026-12-03: wrapped CDEX001 read
+  write) instead of refusing. Verified against the 19 MB Android-12 boot vdex kept as a local
+  copy at `tests/boot-framework.vdex` (`tests/` is git-ignored, so a clone does not have it;
+  it came from `~/jadx-emu/protected_apks/test_dex/boot-framework.vdex`; re-verified on 2026-12-03: wrapped CDEX001 read
   at the api-28 interpretation — where legacy hidden-API bits packed into field flags
   decrypt — 6,293 classes, 154,424 odex instructions, and `convert --to 037` producing a
   dex that reads back with the same class count). An older round of these notes cited a
   different, larger boot vdex ("vdex 019, three embedded cdex parts, 13,754 classes,
   ~330k odex"); that corpus is not in this repo and those figures are not verifiable
-  here — treat only the committed file's numbers as anchors. The results report an
+  here — treat only the local file's numbers as anchors. The results report an
   `odex_instructions` count and a note — quickened references
   (`invoke-virtual-quick`, `iget/iput-quick`) carry raw vtable/field offsets, so analysis
   tools can only show them as unresolved (baksmali 3 annotates them as comments; the
