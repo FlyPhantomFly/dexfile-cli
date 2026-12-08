@@ -37,7 +37,7 @@ sh gradlew shadowJar        # → build/libs/dexfile-cli.jar
 
 The wrapper downloads Gradle 9.8.1 on first run, so all you need is a JDK it can run under (this repo is built with JDK 21). The bytecode targets Java 17, so at runtime any JRE 17+ is fine.
 
-**The jar is reproducible:** entry timestamps are fixed and entry order is stable (set explicitly in the build), so rebuilding a tagged release reproduces the released artifact's sha256 byte-for-byte (checked for v0.3.0, v0.4.0 and v0.5.0 on Linux; a Windows build differs in the zip "made by" platform byte). A release's own hash belongs in its release notes, written when the tag is cut: any source change after that point changes it.
+**The jar is reproducible:** entry timestamps are fixed and entry order is stable (set explicitly in the build), so rebuilding a tagged release reproduces the released artifact's sha256 byte-for-byte (checked for v0.3.0, v0.4.0, v0.5.0 and v0.5.1 on Linux; a Windows build differs in the zip "made by" platform byte). A release's own hash belongs in its release notes, written when the tag is cut: any source change after that point changes it.
 
 **Dependencies:** `DexFile` and `Smali` are currently **vendored** at upstream `dev` @ `b0a4837` (unreleased: the Android 7.x lambda opcodes — `invoke-lambda`, `create-lambda`, etc., gated behind `withLambdaInstructions` at api 24–25 — and `Opcode.candidates`, the public claimant query from the era-ambiguity report; see `vendor/README.md`). `AndroidMisc` v1.0.1 and the ANTLR runtime 4.13.2 come from Maven Central. When upstream tags the next release, drop the vendored jars and restore the Maven pins.
 
