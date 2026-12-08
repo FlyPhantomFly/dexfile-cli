@@ -1,16 +1,8 @@
 # dexfile-cli
 
-A command-line tool for working with Android dex files: inspect them, pull dexes out of an
-APK, convert between dex versions, apply small targeted patches, assemble a class from
-smali, validate a dex's linkage and method bodies, merge dexes back into one, split a big
-dex under the 64K-reference limit. All the format-heavy lifting is done
-by [DexFile](https://github.com/vova7878/DexFile) and [Smali](https://github.com/vova7878/DexFile/tree/main/smali)
-(Vladimir Kozelkov's `com.v7878` libraries); this repo wraps them in a single self-contained
-jar with nine subcommands.
+A command-line tool for working with Android dex files: inspect them, pull dexes out of an APK, convert between dex versions, apply small targeted patches, assemble a class from smali, validate a dex's linkage and method bodies, merge dexes back into one, split a big dex under the 64K-reference limit. All the format-heavy lifting is done by [DexFile](https://github.com/vova7878/DexFile) and [Smali](https://github.com/vova7878/DexFile/tree/main/smali) (Vladimir Kozelkov's `com.v7878` libraries); this repo wraps them in a single self-contained jar with nine subcommands.
 
-Every invocation prints exactly one JSON object on stdout; human-readable logs go to stderr.
-That contract is deliberate — the tool is meant to be driven by scripts and other programs,
-not poked at interactively.
+Every invocation prints exactly one JSON object on stdout; human-readable logs go to stderr. That contract is deliberate — the tool is meant to be driven by scripts and other programs, not poked at interactively.
 
 ```
 $ java -jar dexfile-cli.jar info hello.dex
@@ -21,10 +13,7 @@ $ java -jar dexfile-cli.jar info hello.dex
 
 ## How this differs from the DexFile repo
 
-If you were looking for the library itself, that's [vova7878/DexFile](https://github.com/vova7878/DexFile) —
-this is not it, and it's not a fork either. None of the dex-format code lives here: the
-build vendors `DexFile` and `Smali` (upstream `dev` @ `b0a4837` — see Dependencies
-below), and this project adds the command-line shell around them.
+If you were looking for the library itself, that's [vova7878/DexFile](https://github.com/vova7878/DexFile) — this is not it, and it's not a fork either. None of the dex-format code lives here: the build vendors `DexFile` and `Smali` (upstream `dev` @ `b0a4837` — see Dependencies below), and this project adds the command-line shell around them.
 
 | | DexFile (upstream) | dexfile-cli (this repo) |
 | --- | --- | --- |
@@ -38,9 +27,7 @@ below), and this project adds the command-line shell around them.
 | Build | Gradle build with a Java 17 toolchain | Compiles with `options.release = 17` from whatever JDK runs Gradle, so no toolchain provisioning is needed |
 | Distribution | Gradle/Maven dependency | One fat jar via Shadow — `java -jar`, no install step |
 
-What deliberately does **not** differ: format support. Every read/write capability
-(035–041, odex instructions, cdex, containers) comes from DexFile unchanged. If the
-library can't do it, neither can the CLI.
+What deliberately does **not** differ: format support. Every read/write capability (035–041, odex instructions, cdex, containers) comes from DexFile unchanged. If the library can't do it, neither can the CLI.
 
 ## Build
 
@@ -48,21 +35,11 @@ library can't do it, neither can the CLI.
 sh gradlew shadowJar        # → build/libs/dexfile-cli.jar
 ```
 
-The wrapper downloads Gradle 9.8.1 on first run, so all you need is a JDK it can run under
-(this repo is built with JDK 21). The bytecode targets Java 17, so at runtime any JRE 17+
-is fine.
+The wrapper downloads Gradle 9.8.1 on first run, so all you need is a JDK it can run under (this repo is built with JDK 21). The bytecode targets Java 17, so at runtime any JRE 17+ is fine.
 
-**The jar is reproducible:** entry timestamps are fixed and entry order is stable
-(set explicitly in the build), so rebuilding a tagged release reproduces the released
-artifact's sha256 byte-for-byte. Rebuilding v0.4.0 gave `0ab7c4a2a5e667f094a16de466707aca8188f36c0b8ee4c7d71e310fb248f2be` (on Linux; a Windows build differs in the zip "made by" platform byte). A release's own hash belongs in its release notes, written when the tag is cut: any source change after that point changes it.
+**The jar is reproducible:** entry timestamps are fixed and entry order is stable (set explicitly in the build), so rebuilding a tagged release reproduces the released artifact's sha256 byte-for-byte (checked for v0.3.0, v0.4.0 and v0.5.0 on Linux; a Windows build differs in the zip "made by" platform byte). A release's own hash belongs in its release notes, written when the tag is cut: any source change after that point changes it.
 
-**Dependencies:** `DexFile` and `Smali` are currently **vendored** at upstream `dev`
-@ `b0a4837` (unreleased: the Android 7.x lambda opcodes — `invoke-lambda`,
-`create-lambda`, etc., gated behind `withLambdaInstructions` at api 24–25 — and
-`Opcode.candidates`, the public claimant query from the era-ambiguity report;
-see `vendor/README.md`). `AndroidMisc` v1.0.1 and the ANTLR runtime 4.13.2 come from
-Maven Central. When upstream tags the next release, drop the vendored jars and restore
-the Maven pins.
+**Dependencies:** `DexFile` and `Smali` are currently **vendored** at upstream `dev` @ `b0a4837` (unreleased: the Android 7.x lambda opcodes — `invoke-lambda`, `create-lambda`, etc., gated behind `withLambdaInstructions` at api 24–25 — and `Opcode.candidates`, the public claimant query from the era-ambiguity report; see `vendor/README.md`). `AndroidMisc` v1.0.1 and the ANTLR runtime 4.13.2 come from Maven Central. When upstream tags the next release, drop the vendored jars and restore the Maven pins.
 
 ## Usage
 
@@ -84,55 +61,23 @@ java -jar build/libs/dexfile-cli.jar <subcommand> [options]
 
 Options:
 
-* `--out PATH` — where to write. Defaults are sensible-ish (`app.vdex` → `app.035.dex`,
-  directories `<input>_dex_extract` and `<input>_split`), but note that **`patch` overwrites
-  its input file when you omit `--out`** — pass `--out` or keep a copy.
-* `--max-issues N` — `validate`'s shown-issue cap (default 200). The result always carries
-  `issues_total`, `issues_shown` and `truncated`.
-* `--allow-cdex` — `merge` output as standalone cdex (a conversion/analysis artifact, not
-  PathClassLoader-loadable on-device).
-* `--api N` — pin the target-API interpretation. Without it, the reader climbs an API
-  ladder (34, 28, 21, 19, then the version's minimum; the pre-release dexes 009/013 pin
-  exactly their own era api). Odex instructions are always enabled on reads and writes:
-  the runtime accepts every opcode it supports regardless of the dex version carrying it.
-  (APIs 19 and 20 shipped both Dalvik and ART — the library accepts either `art` setting
-  there; this CLI reads them as dalvik-era.) You'll see which interpretation won in the
-  output: `target_api` plus a `detected` value like `wrapped@30`. A plain 035 file reports
-  `target_api: 34` because that interpretation read it first; a real-ART cdex with legacy
-  hidden-API bits packed into field flags falls through to api 28, where they decrypt.
-  Pin it with `--api` if you want a specific one.
-* `--era dalvik\|art` — pin the runtime era on reads and writes instead of letting the
-  api ladder choose (`api > 20` means art). Needed when an odex file's content only makes
-  sense in one era; see the ambiguity note under Honest limits.
-* `--scan` — `info`: walk every instruction body and report `odex_instructions` plus the
-  era-ambiguous bytes with their alternative decodings. Forces a full-model read.
-* `--allow-ambiguous-odex` — proceed past an era-ambiguity refusal (the result carries a
-  `warning` naming the bytes and both decodings). Prefer `--era` first.
-* `--max-entry-mb N` — `extract`'s per-entry cap in MiB (default 256; `0` disables). An
-  oversized entry is skipped and reported, not loaded.
-* `--args-file FILE` — a UTF-8 file containing a JSON array of strings that replaces the
-  argument list. For non-ASCII arguments under a C locale: the JVM decodes argv before
-  the program starts, so a wrapper can pass `--class com.t.Ünï` reliably only through
-  this file (non-ASCII *file paths* still need a UTF-8 locale — that limitation is
-  reported as a usage error with the hint).
-* Flags accept `--flag value` or `--flag=value`; an unknown flag (including a
-  single-dash token like `-o` — this CLI has no short flags), or a value flag with no
-  value, is a usage error (exit 2).
-* Plain `info` walks only the section tables — fast, but it can't catch content that only
-  fails at full materialization (those quickened opcodes, packed field flags).
-  `info --classes`, `convert`, `patch` and `split` force the full model, so their ladder
-  answer is the one that actually survives touching every class.
+* `--out PATH` — where to write. Defaults are sensible-ish (`app.vdex` → `app.035.dex`, directories `<input>_dex_extract` and `<input>_split`), but note that **`patch` overwrites its input file when you omit `--out`** — pass `--out` or keep a copy.
+* `--max-issues N` — `validate`'s shown-issue cap (default 200). The result always carries `issues_total`, `issues_shown` and `truncated`.
+* `--allow-cdex` — `merge` output as standalone cdex (a conversion/analysis artifact, not PathClassLoader-loadable on-device).
+* `--api N` — pin the target-API interpretation. Without it, the reader climbs an API ladder (34, 28, 21, 19, then the version's minimum; the pre-release dexes 009/013 pin exactly their own era api). Odex instructions are always enabled on reads and writes: the runtime accepts every opcode it supports regardless of the dex version carrying it. (APIs 19 and 20 shipped both Dalvik and ART — the library accepts either `art` setting there; this CLI reads them as dalvik-era.) You'll see which interpretation won in the output: `target_api` plus a `detected` value like `wrapped@30`. A plain 035 file reports `target_api: 34` because that interpretation read it first; a real-ART cdex with legacy hidden-API bits packed into field flags falls through to api 28, where they decrypt. Pin it with `--api` if you want a specific one.
+* `--era dalvik\|art` — pin the runtime era on reads and writes instead of letting the api ladder choose (`api > 20` means art). Needed when an odex file's content only makes sense in one era; see the ambiguity note under Honest limits.
+* `--scan` — `info`: walk every instruction body and report `odex_instructions` plus the era-ambiguous bytes with their alternative decodings. Forces a full-model read.
+* `--allow-ambiguous-odex` — proceed past an era-ambiguity refusal (the result carries a `warning` naming the bytes and both decodings). Prefer `--era` first.
+* `--max-entry-mb N` — `extract`'s per-entry cap in MiB (default 256; `0` disables). An oversized entry is skipped and reported, not loaded.
+* `--args-file FILE` — a UTF-8 file containing a JSON array of strings that replaces the argument list. For non-ASCII arguments under a C locale: the JVM decodes argv before the program starts, so a wrapper can pass `--class com.t.Ünï` reliably only through this file (non-ASCII *file paths* still need a UTF-8 locale — that limitation is reported as a usage error with the hint).
+* Flags accept `--flag value` or `--flag=value`; an unknown flag (including a single-dash token like `-o` — this CLI has no short flags), or a value flag with no value, is a usage error (exit 2).
+* Plain `info` walks only the section tables — fast, but it can't catch content that only fails at full materialization (those quickened opcodes, packed field flags). `info --classes`, `convert`, `patch` and `split` force the full model, so their ladder answer is the one that actually survives touching every class.
 
-Exit codes: `0` ok, `1` unexpected error, `2` usage, `3` not-a-dex (no readable dex magic),
-`4` invalid-dex (magic found, file broken), `5` ambiguous-odex (an era-ambiguous write
-would change an instruction's meaning — pin `--era` or pass `--allow-ambiguous-odex`).
-Errors also land as JSON on stdout, e.g.
-`{"error":"no readable dex magic found (flat, container, or wrapped)","kind":"not_a_dex"}`.
+Exit codes: `0` ok, `1` unexpected error, `2` usage, `3` not-a-dex (no readable dex magic), `4` invalid-dex (magic found, file broken), `5` ambiguous-odex (an era-ambiguous write would change an instruction's meaning — pin `--era` or pass `--allow-ambiguous-odex`). Errors also land as JSON on stdout, e.g. `{"error":"no readable dex magic found (flat, container, or wrapped)","kind":"not_a_dex"}`.
 
 ### Patch ops
 
-`ops.json` is a JSON array (a `{"ops": [...]}` wrapper works too), applied in a single
-rewrite pass:
+`ops.json` is a JSON array (a `{"ops": [...]}` wrapper works too), applied in a single rewrite pass:
 
 ```json
 [
@@ -151,106 +96,30 @@ rewrite pass:
 
 Worth knowing:
 
-* Class/method/field names are **Java-style dotted** (`com.example.Foo`), like the rest
-  of the dex toolchain — not the `Lcom/example/Foo;` form smali prints. A dalvik-style
-  name simply matches nothing (`matched: 0`).
-* `rename` on a class rewrites the class def and every reference to it inside that dex;
-  references in *other* dexes of the same app are your problem (convert/patch each, or ship
-  it as one dex).
-* `flip-flags` takes standard flag names (`PUBLIC`, `STATIC`, `NATIVE`, …) or `0x…` hex
-  values, with `set` and `clear` lists; at class level when you give neither `method` nor
-  `field`. Making a method non-`NATIVE` and replacing its body is a common pair.
+* Class/method/field names are **Java-style dotted** (`com.example.Foo`), like the rest of the dex toolchain — not the `Lcom/example/Foo;` form smali prints. A dalvik-style name simply matches nothing (`matched: 0`).
+* `rename` on a class rewrites the class def and every reference to it inside that dex; references in *other* dexes of the same app are your problem (convert/patch each, or ship it as one dex).
+* `flip-flags` takes standard flag names (`PUBLIC`, `STATIC`, `NATIVE`, …) or `0x…` hex values, with `set` and `clear` lists; at class level when you give neither `method` nor `field`. Making a method non-`NATIVE` and replacing its body is a common pair.
 * `replace-method-body` accepts a bare body fragment or a full `.method … .end method` block (`SmaliIO.parseMethod`). A bare fragment replaces the body of every method with that name. A full block's header must name the method's own `name(params)return` (for example `foo(II)V`), which also picks one overload; its flags and a trailing comment are ignored. A header that fits no method installs nothing: that op reports `matched: 0`, and `left_alone` lists the same-named methods it skipped. Only the code is replaced: the method's access flags and hidden-API flags survive the swap (the smali text cannot express them; use `flip-flags` to change flags).
-* On a cdex input, `patch` re-writes to DEX037, not 035 — cdex doesn't record the dex
-  version it was converted from (just a one-bit flags field: 0 = the source was a 035,
-  1 = later), and dex037 (introduced in API 24) covers the cdex era with room to spare.
-  The JSON's `version_from`/`version_to` always tell you what actually happened.
-* The result reports a `matched` count per op — every op reports its own count, even two ops with the same fields (the second of two identical string replacements reports 0), and a definition rename counts for the op that requested it (renaming an unreferenced method or field reports ≥ 1).
-  `matched: 0` means that op found nothing — almost always a name typo
-  (the explanatory note is only attached when something actually
-  matched 0; a fully-matching patch carries no note).
+* On a cdex input, `patch` re-writes to DEX037, not 035 — cdex doesn't record the dex version it was converted from (just a one-bit flags field: 0 = the source was a 035, 1 = later), and dex037 (introduced in API 24) covers the cdex era with room to spare. The JSON's `version_from`/`version_to` always tell you what actually happened.
+* The result reports a `matched` count per op — every op reports its own count, even two ops with the same fields (the second of two identical string replacements reports 0), and a definition rename counts for the op that requested it (renaming an unreferenced method or field reports ≥ 1). `matched: 0` means that op found nothing — almost always a name typo (the explanatory note is only attached when something actually matched 0; a fully-matching patch carries no note).
 
 ## Honest limits
 
-* This CLI is a thin shell; all format capability comes from DexFile. This repo has a
-  test suite (JUnit, `sh gradlew test`) plus the wrapper-side suite over
-  `~/tools`, but no test run makes your particular file a verified case — if you convert
-  or patch something you care about, sanity-check it (compare `info` counts before/after,
-  then decompile the result before you trust it).
-* Round-trips re-serialize: the semantic content survives, the byte layout does not. Don't
-  rely on offsets or expect byte-identical output.
-* **Odex opcodes are written verbatim — with one guarded exception.** The runtime accepts
-  every instruction it supports regardless of the dex version carrying it, so
-  `convert`/`patch`/`split` write odex opcodes (odex instructions are enabled on every
-  write) instead of refusing. Verified against the 19 MB Android-12 boot vdex kept as a local
-  copy at `tests/boot-framework.vdex` (`tests/` is git-ignored, so a clone does not have it;
-  it came from `~/jadx-emu/protected_apks/test_dex/boot-framework.vdex`; re-verified on 2026-12-03: wrapped CDEX001 read
-  at the api-28 interpretation — where legacy hidden-API bits packed into field flags
-  decrypt — 6,293 classes, 154,424 odex instructions, and `convert --to 037` producing a
-  dex that reads back with the same class count). An older round of these notes cited a
-  different, larger boot vdex ("vdex 019, three embedded cdex parts, 13,754 classes,
-  ~330k odex"); that corpus is not in this repo and those figures are not verifiable
-  here — treat only the local file's numbers as anchors. The results report an
-  `odex_instructions` count and a note — quickened references
-  (`invoke-virtual-quick`, `iget/iput-quick`) carry raw vtable/field offsets, so analysis
-  tools can only show them as unresolved (baksmali 3 annotates them as comments; the
-  vendored DexFile (dev @ b0a4837) ships a smali printer that handles odex/legacy/expanded
-  opcodes natively).
-* **Era-ambiguous odex bytes are the exception, and the CLI now guards them.** Some odex
-  bytes decode as *different instructions* depending on the reader's dalvik-vs-art era —
-  22 such bytes exist for DEX035 with odex enabled (e.g. `0xed` is `iput-char-quick` under
-  art-era options and `throw-verification-error` under dalvik-era options; the full table
-  is what `info --scan` reports). The file carries no era info, so the read
-  ladder's guess decides. When such an instruction is present and the write's api/era
-  differs from the read's, `convert`/`patch`/`merge`/`split` now **refuse** (kind
-  `ambiguous_odex`, exit 5) instead of silently re-encoding a different meaning;
-  `--era dalvik|art` pins the interpretation on read and write, and
-  `--allow-ambiguous-odex` proceeds with an explicit warning. Non-ambiguous odex opcodes
-  remain verbatim-safe. `info --scan` reports the counts without converting.
-* **Legacy ≠ odex.** The m-prefixed instructions in dex 009/013 are the standard
-  *legacy* set of their era, not odex — the library's `LegacyRewriter` converts them to
-  the modern format, and the CLI applies it automatically before any write. Verified
-  against real HTC Sooner framework files: flat dex009 (2,412 classes) and dex013 (2,910)
-  convert to 037 and baksmali decompiles every class; the dey odex wrappers carry genuine
-  dalvik-era odex opcodes on top (e.g. `invoke-direct-empty`, encodable only at api ≤ 13),
-  so those want a dalvik-era target — `--to 035` converts them (82,959 odex instructions
-  written verbatim), while `--to 037` refuses honestly, naming the opcode and suggesting
-  the right target range.
-* vdex from the newest ART (v27+ containers, Android 13+) carries **no embedded dex** —
-  the dex lives in the APK. The magic scan honestly reports "no readable dex magic" for
-  those. Everything older that embeds cdex or dex parts reads (see above).
-* cdex can only be *written* as a standalone file, which isn't loadable via
-  `PathClassLoader` on-device — treat it as a conversion/analysis artifact. `convert --to
-  cdex001` and `merge --allow-cdex` are the opt-ins for writing it. For standard
-  targets, DEX037 (introduced in API 24) is the right landing for cdex-era content: cdex
-  doesn't record the dex version it was converted from — just a one-bit flags field
-  (0 = the source was a DEX035, 1 = later) — and the difference is verification
-  semantics, not opcodes: DEX035 forbids default methods in interfaces and doesn't
-  require classes in topological order (super before sub — cycles are even representable,
-  though unloadable), while 037+ enforces the order. `patch` rewrites cdex to 037 by
-  default; for `convert`, pass `--to 037`.
-* `patch`, `split`, `validate` and `merge` want a single dex; hand them a 041 container and
-  they'll tell you to run `extract` or `convert` first.
-* **`validate` is not the ART verifier.** It runs DexFile's `ClassPath`/`analysis` package
-  over only the classes in the file: a reference whose hierarchy leaves the dex (framework
-  classes) is non-determinable and counted in `references_unknown`, never reported as
-  broken. Quickened odex instructions are not analyzable (`analysis_failed` names the
-  limitation). Treat findings as diagnostics, not a runtime verdict.
-* **`merge` does not rebalance.** It refuses duplicate classes across inputs and writes one
-  dex; if any id section exceeds the 64K limit the write fails with the section named.
-  Split the inputs first and merge each shard. `--api 35` produces a single-component DEX041
-  container, which is still subject to the per-component limits.
+* This CLI is a thin shell; all format capability comes from DexFile. This repo has a JUnit suite (`sh gradlew test`) and android-re-mcp's tests run the released jar, but no test run makes your particular file a verified case — if you convert or patch something you care about, sanity-check it (compare `info` counts before/after, then decompile the result before you trust it).
+* Round-trips re-serialize: the semantic content survives, the byte layout does not. Don't rely on offsets or expect byte-identical output.
+* **Odex opcodes are written verbatim — with one guarded exception.** The runtime accepts every instruction it supports regardless of the dex version carrying it, so `convert`/`patch`/`split` write odex opcodes (odex instructions are enabled on every write) instead of refusing. Checked on a 19 MB Android 12 boot vdex (not in this repo): it reads as wrapped CDEX001 at the api-28 interpretation, where legacy hidden-API bits packed into field flags decrypt, with 6,293 classes and 154,424 odex instructions, and `convert --to 037` writes a dex that reads back with the same class count. The results report an `odex_instructions` count and a note — quickened references (`invoke-virtual-quick`, `iget/iput-quick`) carry raw vtable/field offsets, so analysis tools can only show them as unresolved (baksmali 3 annotates them as comments; the vendored DexFile (dev @ b0a4837) ships a smali printer that handles odex/legacy/expanded opcodes natively).
+* **Era-ambiguous odex bytes are the exception, and the CLI now guards them.** Some odex bytes decode as *different instructions* depending on the reader's dalvik-vs-art era — 22 such bytes exist for DEX035 with odex enabled (e.g. `0xed` is `iput-char-quick` under art-era options and `throw-verification-error` under dalvik-era options; the full table is what `info --scan` reports). The file carries no era info, so the read ladder's guess decides. When such an instruction is present and the write's api/era differs from the read's, `convert`/`patch`/`merge`/`split` now **refuse** (kind `ambiguous_odex`, exit 5) instead of silently re-encoding a different meaning; `--era dalvik|art` pins the interpretation on read and write, and `--allow-ambiguous-odex` proceeds with an explicit warning. Non-ambiguous odex opcodes remain verbatim-safe. `info --scan` reports the counts without converting.
+* **Legacy ≠ odex.** The m-prefixed instructions in dex 009/013 are the standard *legacy* set of their era, not odex — the library's `LegacyRewriter` converts them to the modern format, and the CLI applies it automatically before any write. Verified against real HTC Sooner framework files: flat dex009 (2,412 classes) and dex013 (2,910) convert to 037 and baksmali decompiles every class; the dey odex wrappers carry genuine dalvik-era odex opcodes on top (e.g. `invoke-direct-empty`, encodable only at api ≤ 13), so those want a dalvik-era target — `--to 035` converts them (82,959 odex instructions written verbatim), while `--to 037` refuses honestly, naming the opcode and suggesting the right target range.
+* vdex from the newest ART (v27+ containers, Android 13+) carries **no embedded dex** — the dex lives in the APK. The magic scan honestly reports "no readable dex magic" for those. Everything older that embeds cdex or dex parts reads (see above).
+* cdex can only be *written* as a standalone file, which isn't loadable via `PathClassLoader` on-device — treat it as a conversion/analysis artifact. `convert --to cdex001` and `merge --allow-cdex` are the opt-ins for writing it. For standard targets, DEX037 (introduced in API 24) is the right landing for cdex-era content: cdex doesn't record the dex version it was converted from — just a one-bit flags field (0 = the source was a DEX035, 1 = later) — and the difference is verification semantics, not opcodes: DEX035 forbids default methods in interfaces and doesn't require classes in topological order (super before sub — cycles are even representable, though unloadable), while 037+ enforces the order. `patch` rewrites cdex to 037 by default; for `convert`, pass `--to 037`.
+* `patch`, `split`, `validate` and `merge` want a single dex; hand them a 041 container and they'll tell you to run `extract` or `convert` first.
+* **`validate` is not the ART verifier.** It runs DexFile's `ClassPath`/`analysis` package over only the classes in the file: a reference whose hierarchy leaves the dex (framework classes) is non-determinable and counted in `references_unknown`, never reported as broken. Quickened odex instructions are not analyzable (`analysis_failed` names the limitation). Treat findings as diagnostics, not a runtime verdict.
+* **`merge` does not rebalance.** It refuses duplicate classes across inputs and writes one dex; if any id section exceeds the 64K limit the write fails with the section named. Split the inputs first and merge each shard. `--api 35` produces a single-component DEX041 container, which is still subject to the per-component limits.
 
 ## Credits
 
 * **FlyPhantomFly** ([github.com/FlyPhantomFly](https://github.com/FlyPhantomFly)) — this CLI.
-* **Vladimir Kozelkov** ([vova7878](https://github.com/vova7878)) — [DexFile](https://github.com/vova7878/DexFile),
-  [Smali](https://github.com/vova7878/DexFile/tree/main/smali) and AndroidMisc. They're
-  bundled in the jar and this project wouldn't exist without them — the CLI adds maybe a
-  thousand lines on top of their work.
-* Upstream `dev` (the vendored snapshot `b0a4837`) adds the `Opcode.candidates` claimant
-  query and the Android 7.x lambda opcodes; the CLI turns the lambdas on for api 24–25,
-  on read and write alike.
+* **Vladimir Kozelkov** ([vova7878](https://github.com/vova7878)) — [DexFile](https://github.com/vova7878/DexFile), [Smali](https://github.com/vova7878/DexFile/tree/main/smali) and AndroidMisc. They're bundled in the jar and this project wouldn't exist without them — the CLI is about 2,800 lines on top of their work.
+* Upstream `dev` (the vendored snapshot `b0a4837`) adds the `Opcode.candidates` claimant query and the Android 7.x lambda opcodes; the CLI turns the lambdas on for api 24–25, on read and write alike.
 
-License for this repo is MIT (© FlyPhantomFly) — see [LICENSE](LICENSE), which also carries
-the third-party notice for the bundled libraries.
+License for this repo is MIT (© FlyPhantomFly) — see [LICENSE](LICENSE), which also carries the third-party notice for the bundled libraries.
