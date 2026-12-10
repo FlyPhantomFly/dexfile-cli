@@ -10,10 +10,12 @@ import com.v7878.dex.builder.ClassBuilder;
 import com.v7878.dex.builder.CodeBuilder;
 import com.v7878.dex.immutable.ClassDef;
 import com.v7878.dex.immutable.Dex;
+import com.v7878.dex.immutable.MethodDef;
 import com.v7878.dex.immutable.ProtoId;
 import com.v7878.dex.immutable.MethodId;
 import com.v7878.dex.immutable.TypeId;
 import com.v7878.dex.immutable.bytecode.InstructionNv4c;
+import com.v7878.dex.immutable.debug.StartLocal;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -23,6 +25,7 @@ import java.util.EnumSet;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -122,16 +125,35 @@ class MilestoneTest {
 
     /** A milestone method that calls another (legacy m-invoke-static) and loads a string. */
     private static byte[] buildWithLegacyInvoke(DexVersion version) {
+        return buildWithLegacyInvoke(version, false);
+    }
+
+    private static byte[] buildWithLegacyInvoke(DexVersion version, boolean typelessDebugLocal) {
         int flags = AccessFlag.PUBLIC.value() | AccessFlag.STATIC.value();
         MethodId callee = MethodId.of(TypeId.of("Ltest/M;"), "m", ProtoId.of(TypeId.V));
+        Object start = CodeBuilder.new_label();
+        Object end = CodeBuilder.new_label();
         ClassDef cls = ClassBuilder.build(TypeId.of("Ltest/M;"), cb -> cb
                 .withFlags(AccessFlag.PUBLIC)
                 .withSuperclass(TypeId.OBJECT)
                 .withMethodBody("m", ProtoId.of(TypeId.V), flags, 0, CodeBuilder::return_void)
-                .withMethodBody("s", ProtoId.of(TypeId.of("Ljava/lang/String;")), flags, 1, c -> c
-                        .raw(InstructionNv4c.of(Opcode.M_INVOKE_STATIC, 0, 0, 0, 0, 0, callee))
-                        .const_string(0, "hello")
-                        .return_object(0)));
+                .withMethodBody("s", ProtoId.of(TypeId.of("Ljava/lang/String;")), flags, 1, c -> {
+                    c.label(start)
+                            .raw(InstructionNv4c.of(Opcode.M_INVOKE_STATIC, 0, 0, 0, 0, 0, callee))
+                            .const_string(0, "hello");
+                    if (typelessDebugLocal) {
+                        // dex debug info permits a local with no type, name or
+                        // signature; the start entry is what real files carry.
+                        c.local(start, 0, null, null, null);
+                    }
+                    c.label(end);
+                    if (typelessDebugLocal) {
+                        // the 007/009 locals table keeps only paired,
+                        // non-empty ranges; the real files close their starts
+                        c.end_local(end, 0);
+                    }
+                    c.return_object(0);
+                }));
         WriteOptions wo = WriteOptions.defaultOptions()
                 .withDexVersion(version)
                 .withTargetApi(version.getMaxApi())
@@ -159,6 +181,36 @@ class MilestoneTest {
             assertEquals(1, classes(outInfo));
             String text = new String(Files.readAllBytes(out), java.nio.charset.StandardCharsets.ISO_8859_1);
             assertTrue(text.contains("world") && !text.contains("hello"), version + ": string not replaced");
+        }
+    }
+
+    @Test
+    void patchToleratesDebugLocalsWithoutTypeNameOrSignature(@TempDir Path dir) throws Exception {
+        // The HTC Sooner dex009/dex013 files carry StartLocal entries with a
+        // null type (and no name/signature); rewriting that null through
+        // OpRewriter.rewriteTypeId failed before the guard.
+        Path ops = dir.resolve("ops.json");
+        Files.writeString(ops, "{\"ops\":[{\"op\":\"replace-const-string\",\"old\":\"hello\",\"new\":\"world\"}]}");
+        for (DexVersion version : new DexVersion[]{
+                DexVersion.DEX007, DexVersion.DEX009, DexVersion.DEX012, DexVersion.DEX013}) {
+            Path in = dir.resolve(version.name() + ".debug.dex");
+            Files.write(in, buildWithLegacyInvoke(version, true));
+            Path out = dir.resolve(version.name() + ".debug.patched.dex");
+            Map<?, ?> r = Commands.patch(in.toString(), ops.toString(), out.toString(), null, null, false);
+            assertEquals(version.name(), r.get("version_from"));
+            assertEquals("DEX035", r.get("version_to"));
+
+            Dex dex = DexIO.read(Files.readAllBytes(out));
+            MethodDef method = dex.getClasses().get(0).getMethods().stream()
+                    .filter(m -> m.getName().equals("s"))
+                    .findFirst().orElseThrow();
+            StartLocal local = method.getImplementation().getDebugItems().stream()
+                    .filter(i -> i instanceof StartLocal)
+                    .map(i -> (StartLocal) i)
+                    .findFirst().orElseThrow();
+            assertNull(local.getType(), version + ": debug type");
+            assertNull(local.getName(), version + ": debug name");
+            assertNull(local.getSignature(), version + ": debug signature");
         }
     }
 }

@@ -1913,6 +1913,12 @@ final class Commands {
             // match nothing. Every type-id occurrence reaches this hook:
             // field types, proto params/returns, annotations, const-class,
             // check-cast, new-instance, instance-of, new-array.
+            // A StartLocal debug item may have no type (see StartLocal.of);
+            // its name and signature are passed through by DexRewriter, but
+            // the type reaches this hook and must stay null.
+            if (value == null) {
+                return null;
+            }
             if (value.isArray()) {
                 String elementDescriptor = value.getDescriptor()
                         .substring(value.getArrayDepth());
