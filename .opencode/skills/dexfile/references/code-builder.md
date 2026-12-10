@@ -38,7 +38,9 @@ Invariant: the constructor checks `ins_size <= regs_size` before adding the impl
 | `public CodeBuilder attach_block(Object)` | cursor at its head |
 | `public Object split_block_before(Object)` |  |
 | `public Object split_block_after(Object)` |  |
+| `public CodeBuilder remove_node_after(Object)` | cursor untouched |
 | `public CodeBuilder remove_next_node()` |  |
+| `public CodeBuilder remove_node_before(Object)` |  |
 | `public CodeBuilder remove_prev_node()` |  |
 | `public Object head_of_block(Object)` |  |
 | `public Object tail_of_block(Object)` |  |
@@ -84,14 +86,16 @@ the one after the last is the *tail*. A **node** is what follows a position — 
 unresolved branch, a payload, a metadata value or an empty placeholder; emitters insert after the cursor
 and move it past the new node. A **label** is any `Object` naming a position: `new_label()` returns an
 unbound one, and the positions returned by `current_label()`, `split_block_*`, `head_of_block`,
-`tail_of_block`, `next_position`, `prev_position` and `insert_block` are labels too. A **detached block**
-is a chain outside the root chain, created by `append_position` on an unbound label or by
-`split_block_*`; leftovers are appended at `finish()` in detachment order, the payload block last.
+`tail_of_block`, `next_position`, `prev_position` are labels too. A **block** is a
+chain of positions: the first block exists when the builder is created, and `append_position` on an
+unbound label or `split_block_*` start more; blocks not inserted explicitly are appended at `finish()`
+in the order they appeared, the payload block last.
 
 `nop()`, `put_metadata`, `odd_spacer` on an even address and a `move` between equal registers add a
 position but no instruction - the same rule everywhere, so a label can target a point where nothing is
 emitted (`raw_nop()` emits a real `nop`). `remove_next_node`/`remove_prev_node` leave placeholders so
-labels stay valid; navigation and generation skip them. Register operands are absolute indices into the `v0`-based
+labels stay valid, and `remove_node_after`/`remove_node_before` do the same at a named position;
+navigation and generation skip them. Register operands are absolute indices into the `v0`-based
 register file: every emitter takes a frame-absolute register, never a `p`/`l` number.
 
 ## The two-phase `finish()`
@@ -102,10 +106,10 @@ passes:
 
 1. **Attach the leftovers**: each detached block is appended in detachment order, then the payload block.
 2. **Fix nodes to positions**: a node captures its position, the position gets its offset, the offset
-   advances by its units. Lazy nodes (branches, payloads, `odd_spacer`) capture positions here.
+   advances by its units. Lazy nodes (branches and `odd_spacer`) capture positions here.
 3. **Resolve sizes to a fixpoint**: while any `units()` differs from its recorded size, update it and
    shift all following positions; then generate the instructions into an unmodifiable list.
-4. **Merge the handlers** into an unmodifiable `NavigableSet<TryBlock>` and **the debug items** into a
+4. **Merge the handlers** into a frozen `IndexedSet<TryBlock>` and **the debug items** into a
    list with `AdvancePC` filled in (below).
 5. **Wrap**: `MethodImplementation.raw(registers(), instructions, try_blocks, debug_items)` checks the
    16-bit register count and that the merged try blocks do not overlap.
@@ -137,10 +141,11 @@ cursor (an unknown label starts a detached block there). `goto_(label)` is lazy:
 is the next position, `goto/32` for a zero offset or a distance beyond `s16`, `goto/16` beyond `s8`, and
 `goto` otherwise.
 
-`insert_block` splices a detached block after the cursor and leaves the cursor after it; `attach_block`
-splices it and leaves the cursor at its head, so the next emitter prepends to it. `split_block_before`
-detaches the code from a position and returns the new tail of the left part; `split_block_after` detaches
-the code after a position and returns the head of the detached part. Neither moves the cursor.
+`insert_block` splices a block after the cursor and leaves the cursor after it; the target is the head
+of any block except the cursor's own, the first block included. `attach_block` splices it and leaves the
+cursor at its head, so the next emitter prepends to it. `split_block_before` detaches the code from a
+position and returns the new tail of the left part; `split_block_after` detaches the code after a
+position and returns the head of the detached part. Neither moves the cursor.
 
 An unknown label throws `IllegalStateException` everywhere except in `append_position`, which creates
 blocks; `append_position(null)` throws `NullPointerException`. A label that is already bound, or a
@@ -195,7 +200,7 @@ MethodImplementation body = CodeBuilder.build(3, 1, false, code -> {
 });
 
 System.out.println(body.getRegisterCount());        // 3
-System.out.println(body.getInstructions().size());  // 5
+System.out.println(body.getInstructions().size());  // 4
 ```
 
 Up: [SKILL.md](../SKILL.md)

@@ -41,34 +41,72 @@ Checked in this order:
 
 1. `options` null → `NullPointerException`; `validate()` → `IllegalArgumentException`.
 2. `header_offset < 0` → `IllegalArgumentException`.
-3. Too short → `NotADexFile` (112, or 136 for `CDEX001`).
+3. Too short for the 8-byte magic → `NotADexFile`.
 4. Unknown magic (`DexVersion.forMagic`) → `NotADexFile`, with the `IllegalArgumentException` as
    `cause`.
 5. `checkApi(targetApi)` → `InvalidDexFile` (the wrapped message keeps the api hint).
-6. `endian_tag` (not `DEX009`/`DEX013`): reverse or other → `InvalidDexFile`.
-7. `file_size` below the header size → `InvalidDexFile`, beyond the buffer → `InvalidDexFile`;
+6. Too short for the version's header → `NotADexFile`: 112, or 92 for a milestone version
+   (`DEX007`/`DEX009`), 124 for `DEX012`/`DEX013`, 136 for `CDEX001` - the version comes from
+   the magic, so an unknown magic reports step 4, never this step.
+7. `endian_tag` (not a milestone version): reverse or other → `InvalidDexFile`; the recorded
+   `header_size` field must equal the version's, else `InvalidDexFile`.
+8. `file_size` below the header size → `InvalidDexFile`, beyond the buffer → `InvalidDexFile`;
    containers also check `container_size` and `header_offset`.
-8. Header-level failures above keep their type (`NotADexFile`/`InvalidDexFile`); any other
+9. Header-level failures above keep their type (`NotADexFile`/`InvalidDexFile`); any other
    content failure, a lazy element read included, is wrapped into `InvalidDexFile` with the
    cause, naming the section and index; caller mistakes (nulls, options, offsets, ids) stay
    plain and are checked first. Two content checks are type-specific: an `encoded_value`
    `value_arg` outside the range of its value type, and `ACC_VERIFIED`/`ACC_OPTIMIZED` on a
    `class_def_item` unless the target is Dalvik with odex instructions.
 
+A file is read as the version its magic names; `checkApi(targetApi)` gates the target on top.
+Reading with a newer api than the file was written for works only for standard dex with no
+extensions - odex opcodes, the hiddenapi section and other non-standard extensions are
+version-bound, so a file written for one version must not be read as a file for another. Reading
+with an older api than the file was written for can succeed, but is not guaranteed.
+
 `code_item.ins_size`/`outs_size` are read past, not checked: both are redundant with the proto and
 the instructions, so an obfuscated file may hold any value; `registers_size` is the register count.
 
 `ids` selects classes after materialisation, in array order; `null` = all, repeats kept (a repeated
 index gives a repeated `ClassDef`, no uniqueness check), out of range → `IndexOutOfBoundsException` (all ids are validated before any element is decoded).
-`DEX009`/`DEX013` have no annotations directory: their `dalvik.annotation.Throws` is synthesized from
-the throws list only when `hasAnnotations()`; with annotations off the method has none.
+`DEX013` and `DEX012` read class, field, method and parameter annotations through
+`class_def_item.annotations_off` (`0` = none). A legacy literal carries no type tag, so it is reported as a
+`byte`, `short`, `int` or `long` of its encoded width; a boolean, char, float or double element
+surfaces as the integer holding its flag, code point or IEEE bits. `DEX007` and `DEX009` have no
+annotation structures; `DEX007` also records no throws list. `DEX009`/`DEX012`/`DEX013` synthesise
+`dalvik.annotation.Throws` from the throws list only when `hasAnnotations()`; with annotations off
+the method has none.
 
 ### Writing
 
 `write` validates the options, stores SHA-1 over `[32, file_size)` at 12 and Adler-32 over
-`[12, file_size)` at 8, and fills the map list and section offsets. `DEX009`/`DEX013` →
-`InvalidDexFile`; `ACC_VERIFIED`/`ACC_OPTIMIZED` on a class → `IllegalStateException` unless the
+`[12, file_size)` at 8, and fills the map list and section offsets. Every milestone version
+(`DEX007` through `DEX013`) is written through the legacy writer (see below);
+`ACC_VERIFIED`/`ACC_OPTIMIZED` on a class → `IllegalStateException` unless the
 target is Dalvik with odex instructions.
+
+A milestone target (`DEX007`/`DEX009` or `DEX012`/`DEX013`) writes the legacy layout of its
+version; the options recipe is in io-options.md. `DEX007`/`DEX009` have no annotation structures:
+annotations are silently dropped, and the canonical `dalvik.annotation.Throws` becomes the
+`DEX009` throws list and is dropped on `DEX007`; `DEX012`/`DEX013` write annotations in full -
+directories, sets and shared items with the legacy value encoding, where a literal's width
+follows the model value's class and a boolean, char, float, double, null, field or method value
+rejects with `IllegalStateException` - and the canonical non-empty `dalvik.annotation.Throws`
+becomes the method item's throws list, while an empty canonical or non-canonical `Throws` stays
+in the directory. Static values go into the raw 64-bit `constant_value` slot, decoded by the
+field's shorty. The class source file lands in the code items of the class's methods - a leading
+named `SetFile` of a method's debug info wins over it, and a method without a code item carries
+none; on `DEX012`/`DEX013` every other `SetFile` drops, because the source file is the code
+item's field. Parameter names drop on `DEX007`/`DEX009` (no debug stream), as does every debug
+item the two tables cannot carry: a `SetFile` other than the leading one, a local signature, a
+prologue or epilogue marker, a line outside `0..65535`, an unpaired, unclosed or empty-ranged
+local (a null local name or type writes `NO_INDEX`); a local restart re-opens the last started
+local of its register as a second range entry with the remembered name and type - a restart with
+no started local drops, and one of a still-live local is a no-op. `DEX012`/`DEX013` keep
+restart, prologue and epilogue markers and drop a local signature. An annotation or static value
+of method type or method handle rejects earlier, during collection, as does a proto, call site or
+method handle instruction reference in any milestone target.
 
 `ins_size` comes from the proto and `outs_size` from the instructions, whatever the input held. A
 code item whose `registers_size`, `ins_size` or `outs_size` does not fit an unsigned short raises
@@ -78,9 +116,11 @@ is not tied to one method. `MethodDef.unchecked` is the only way to reach a valu
 `type`, `proto`, `field`, `method`, `callsite` and `method handle` sections hold at most
 `DexConstants.MAX_POOL_SIZE` entries (`65534`; `65535` is reserved); a section above it raises
 `IllegalStateException` - `65534` writes, `65535` fails. `field`/`method` are exempt under
-`hasExpandedInstructions()` (`dex\n036`). `withClassSorting(true)` writes superclasses and
-interfaces before their referrer, else model order; duplicates and hierarchy cycles raise
-`IllegalStateException`.
+`hasExpandedInstructions()` (`dex\n036`). A legacy target runs no whole-table pool check: its id
+tables and member-list items hold u32 indexes, and every u16 constraint is enforced at its actual
+carrier (instruction operands, register counts, the flattened try-entry count). `withClassSorting(true)`
+writes superclasses and interfaces before their referrer, else model order; duplicates and
+hierarchy cycles raise `IllegalStateException`.
 
 Payloads are written for every payload carrier: `PACKED_SWITCH_PAYLOAD` and `SPARSE_SWITCH_PAYLOAD`
 with 32-bit targets, and the legacy `M_*` forms with the same header but signed 16-bit targets (the
@@ -92,10 +132,10 @@ upper kind byte of `40sc` throw, wrapped into `InvalidDexFile` by `DexIO.read`.
 
 ### Containers
 
-A `DEX041` container is one 120-byte header plus adjacent component headers; components share
-string data (owned by the last, primary one, which records `container_size`) and code items but
-keep their own id sections. A non-last component's `file_size` is 120, the last one's the rest of
-the container.
+A `DEX041` container is one 120-byte header plus adjacent component headers; the string data is
+written once, by the last, primary component, and every component's string ids point into it,
+while code items and id sections stay per component. A non-last component's `file_size` is 120,
+the last one's the rest of the container.
 
 `writeDexContainer` checks non-null varargs (`NullPointerException`), rejects zero components with
 `IllegalArgumentException`, requires a container version (else `IllegalArgumentException`), checks
@@ -110,8 +150,10 @@ uses its header offset as `data_offset` (API 28-35).
 
 ### Balancing
 
-`balance*` splits a class list under the pool limits and never validates or rewrites classes. It
-counts every reachable pool reference per class - type, superclass, interfaces, field and method ids
+`balance*` splits a class list under the pool limits and never validates or rewrites classes; a
+milestone version in the options fails every call with `IllegalArgumentException` before any
+class is touched. It counts every reachable pool reference per class - type, superclass,
+interfaces, field and method ids
 (with proto types), handles, call sites and their arguments, annotation values, handler types, and
 debug-info types only with `hasDebugInfo()`; one class alone can exceed a limit, and then the call
 throws `IllegalStateException` naming the class and the pool, without appending that class to
@@ -131,9 +173,9 @@ part, duplicate removal (only with class sorting).
 | Situation | Exception |
 |---|---|
 | `options`/`data` null | `NullPointerException` |
-| `validate()`, `header_offset < 0`, `writeDexContainer` with no components or a non-container version | `IllegalArgumentException` |
+| `validate()`, `header_offset < 0`, `writeDexContainer` with no components or a non-container version, `balance*` on a milestone version | `IllegalArgumentException` |
 | short buffer, unknown magic | `NotADexFile` (`forMagic` exception as `cause`) |
-| short `file_size`, bad endian tag, truncation, bad container header, legacy write, `checkApi` mismatch, corrupt content or a failed lazy element read | `InvalidDexFile` |
+| short `file_size`, bad endian tag, truncation, bad container header, `checkApi` mismatch, corrupt content or a failed lazy element read | `InvalidDexFile` |
 | class index outside the list | `IndexOutOfBoundsException` |
 | more than `MAX_POOL_SIZE` entries, a code item field outside `0..65535`, duplicate class, hierarchy cycle | `IllegalStateException` |
 
@@ -141,7 +183,7 @@ part, duplicate removal (only with class sorting).
 
 `public sealed interface DexIO.DexMapEntry permits MapItem`
 
-Invariant: file order (ascending offset, except the map list); the implementation is internal.
+Invariant: file order, ascending offset; the implementation is internal.
 
 **Methods**
 
@@ -153,7 +195,7 @@ Invariant: file order (ascending offset, except the map list); the implementatio
 
 ## com.v7878.dex.DexIO.ClassHeader
 
-`public sealed interface DexIO.ClassHeader extends Annotatable permits ClassDef, ClassDefHeader`
+`public sealed interface DexIO.ClassHeader extends Annotatable permits ClassDef, ClassDefHeader, ClassDefHeader007, ClassDefHeader009, ClassDefHeader012, ClassDefHeader013`
 
 **Methods**
 
@@ -163,7 +205,7 @@ Invariant: file order (ascending offset, except the map list); the implementatio
 | `public abstract int getAccessFlags()` | raw `access_flags` |
 | `public abstract TypeId getSuperclass()` | `null` only for `java.lang.Object` |
 | `public abstract java.util.List<TypeId> getInterfaces()` | file order |
-| `public abstract java.util.NavigableSet<Annotation> getAnnotations()` | empty if annotations are off |
+| `public abstract IndexedSet<Annotation> getAnnotations()` | empty on `DEX007`/`DEX009` and when annotations are off |
 
 ## com.v7878.dex.DexIO.DexReaderCache
 
@@ -207,8 +249,10 @@ one index and succeed for another. A failed read throws `InvalidDexFile` naming 
 | `public default CallSiteId getCallSite(int)` | |
 
 `get…(int)` throws `IndexOutOfBoundsException` and
-decodes one element. `DEX009`/`DEX013` lack protos, the class-header view, the map list, handles and
-call sites: empty lists, `0` counts, never `null`.
+decodes one element. `DEX007`/`DEX009`/`DEX012`/`DEX013` lack protos, the map list, handles and
+call sites: empty lists, `0` counts, never `null`. The class-header view is read for every version:
+the legacy four expose `ClassDefHeader007`/`009`/`012`/`013`, a milestone header carries that
+version's `class_def_item` fields, and `DEX012`/`DEX013` class annotations follow the read options.
 
 ## com.v7878.dex.DexIO.InvalidDexFile
 

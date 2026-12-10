@@ -33,13 +33,13 @@ Invariant: `of` normalises, so `int[][]` is base `int` with depth 2.
 | `public boolean isReference()` | an array or a reference base |
 | `public boolean isPrimitive()` | negation |
 | `public char getShorty()` | L for an array or an unresolved type |
-| `public String toString()` | dotted base name plus [] per dimension |
+| `public String toString()` | the base descriptor with one `[` per array dimension |
 | `public boolean equals(Object)` | both components |
 | `public int hashCode()` | both components |
 
-An array built over a primitive base throws `IllegalArgumentException`, as does a negative depth;
-component accessors throw `IllegalStateException` at depth zero; an unresolved type prints as
-`<unresolved reference>` plus [] per dimension.
+An array passed as the base throws `IllegalArgumentException`, as does a negative depth;
+component accessors throw `IllegalStateException` at depth zero; an unresolved type prints as `<ref>`
+behind the same `[` prefix.
 
 ## com.v7878.dex.analysis.TypeResolver
 
@@ -132,7 +132,7 @@ iterators in lockstep, the first class found in the other chain winning. No inte
 for two complete chains and null when a link was unknown; a null superclass is `Object`.
 `resolveInstanceOf` is a breadth-first walk from the source over superclasses and interfaces, each type
 once: the target reached is true, otherwise false when all was known and null when a class was missing.
-`resolveIsInterface` tests `ACC_INTERFACE` and gives null for an unknown class. There is no cache, only
-the superclass, interfaces and flag are read, and package identity is the descriptor prefix.
+`resolveIsInterface` tests `ACC_INTERFACE` and gives null for an unknown class. There is no cache; only
+the superclass, interfaces and flag are read.
 
 Up: [SKILL.md](../SKILL.md)

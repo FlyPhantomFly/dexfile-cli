@@ -11,12 +11,12 @@ derive a new graph, serialise a graph.
 | `com.v7878.dex.immutable` | 20 | The model: `Dex`, `ClassDef`, members, identifiers, annotations |
 | `com.v7878.dex.immutable.value` | 19 | `EncodedValue` and its 18 final subclasses |
 | `com.v7878.dex.immutable.debug` | 9 | `DebugItem` and its 8 final subclasses |
-| `com.v7878.dex.immutable.bytecode` | 25 | `Instruction`, 21 carriers, `ArrayPayload`/`SwitchPayload`, `SwitchElement` |
-| `com.v7878.dex.immutable.bytecode.iface` | 18 | Instruction shape interfaces |
+| `com.v7878.dex.immutable.bytecode` | 27 | `Instruction`, 23 carriers, `ArrayPayload`/`SwitchPayload`, `SwitchElement` |
+| `com.v7878.dex.immutable.bytecode.iface` | 20 | Instruction shape interfaces |
 | `com.v7878.dex.builder` | 4 | `ClassBuilder`, `FieldBuilder`, `MethodBuilder`, `CodeBuilder` |
 | `com.v7878.dex.rewriter` | 2 | `DexRewriter`, `LegacyRewriter` |
 | `com.v7878.dex.analysis` | 9 | Dataflow and linking |
-| `com.v7878.collections` | 4 | `IntMap`, `IntSet`, `LongMap`, `LongSet` |
+| `com.v7878.collections` | 8 | `IndexedSet`, `IndexedMap`, `ArrayIndexedSet`, `ArrayIndexedMap`, `IntMap`, `IntSet`, `LongMap`, `LongSet` |
 | `com.v7878.dex.smali` | 3 | `SmaliIO`, `SmaliOptions`, `SmaliSyntaxException` - parser and printer |
 
 A third Gradle module, `:cli`, is an application wrapping `DexIO` and `SmaliIO` into a
@@ -82,9 +82,9 @@ and ordering come from their components. `TypeId` is the construction exception 
 validates the shape, `raw(...)` accepts it as-is - and its ten primitive/Object constants are shared
 instances.
 
-## Ordering: `NavigableSet` is dex order
+## Ordering: `IndexedSet` is dex order
 
-Every model collection that a dex file stores sorted is a `NavigableSet` ordered by `compareTo`:
+Every model collection that a dex file stores sorted is an `IndexedSet` ordered by `compareTo`:
 
 - methods: direct before virtual, then name, return type, parameter types;
 - fields: static before instance, then name, then type;
@@ -95,19 +95,20 @@ Every model collection that a dex file stores sorted is a `NavigableSet` ordered
 A `class_data_item` and an annotation set are stored in exactly these orders, so iteration needs no
 re-sorting and lookup by key is a binary search. The consequence: `compareTo` and `equals` are not
 the same relation, two elements can compare equal while differing in fields that do not participate
-in ordering, and such a pair cannot coexist in one set. Natural ordering is also an `equals`
-precondition: a set built with a custom `Comparator` through `raw(...)`/`unchecked(...)` makes
-`equals`/`hashCode` throw `IllegalArgumentException`: the model requires natural ordering.
+in ordering, and such a pair cannot coexist in one set. The sets are naturally ordered by type,
+so a custom `Comparator` cannot reach the model and natural ordering holds by construction.
 
-`IntMap`/`IntSet` are the primitive-keyed counterpart for addresses and indexes; they are not
-`java.util.Map`/`Set` implementations.
+An `IndexedSet` is an own sorted-set API rooted at `Iterable` - index access, unary searches,
+frozen windows and no `java.util` collection interface (collections.md); `IndexedMap` is its
+map twin. `IntMap`/`IntSet` and their `long` variants are the primitive-keyed counterpart for
+addresses and indexes.
 
 ## The factory families
 
 - **`of(...)`** - validates, copies iterables into unmodifiable collections, sorts sets, rejects a
   duplicate key with `IllegalArgumentException` (interfaces are deduplicated).
-- **`raw(...)`** - `@Internal`; skips copying and uses your collection as the model's storage, so
-  you must never modify it afterwards.
+- **`raw(...)`** - `@Internal`; skips copying, uses your set as the model's storage and freezes
+  it, so your own reference refuses later mutations.
 - **`unchecked(...)`** - also skips validation; meant for lookup keys, not for definitions.
 
 `model-invariants.md` carries the per-type table of what each factory copies, sorts, rejects and

@@ -32,7 +32,7 @@ public final class Main {
             usage:
               dexfile-cli info <dex|container|vdex> [--api N] [--classes] [--limit N]
               dexfile-cli extract <apk|dex|vdex> [--out DIR] [--api N] [--max-entry-mb N]
-              dexfile-cli convert <in> --to 035|036|037|038|039|040|041|cdex001 [--out PATH] [--api N]
+              dexfile-cli convert <in> --to 007|009|012|013|035|036|037|038|039|040|041|cdex001 [--out PATH] [--api N]
               dexfile-cli patch <dex> --ops <ops.json> [--out PATH] [--api N]
               dexfile-cli assemble <smali_file> [--out PATH] [--api N]
               dexfile-cli split <dex> [--out DIR] [--api N]
@@ -45,7 +45,8 @@ public final class Main {
               --era dalvik|art            pin the runtime era on read + write
               --limit N                   info --classes listing cap; must be >= 0
               --out DIR|PATH              output location
-              --to VERSION                convert target version
+              --to VERSION                convert target version (007-041 or cdex001;
+                                          milestones round-trip their own version only)
               --ops FILE                  patch ops file
               --class NAME                outline class filter (dotted)
               --max-issues N              validate issue cap; must be >= 1
@@ -224,7 +225,7 @@ public final class Main {
             }
             case "convert" -> {
                 require(positional.size() == 1, "convert needs exactly one input file");
-                require(flags.containsKey("to"), "convert needs --to 035|036|037|038|039|040|041");
+                require(flags.containsKey("to"), "convert needs --to 007|009|012|013|035|036|037|038|039|040|041|cdex001");
                 out = Commands.convert(positional.get(0), flags.get("to"), flags.get("out"), api, era, allowAmbiguous);
             }
             case "patch" -> {

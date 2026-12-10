@@ -1,6 +1,6 @@
 # Type index
 
-130 exported types with the file that documents each one; nested types are listed by owner at the end.
+138 exported types with the file that documents each one; nested types are listed by owner at the end.
 
 ## dex - 17
 
@@ -87,7 +87,7 @@
 | SetPrologueEnd | values-debug.md | prologue marker |
 | StartLocal | values-debug.md | start local |
 
-## dex.immutable.bytecode - 25
+## dex.immutable.bytecode - 27
 
 | Type | File | Role |
 |---|---|---|
@@ -112,12 +112,14 @@
 | InstructionNv4c | instructions.md | 34c four registers |
 | InstructionNv5c | instructions.md | 35c five registers |
 | InstructionNv5cc | instructions.md | 45cc |
+| InstructionNv5x | instructions.md | 25x lambda invoke |
 | InstructionRaw0c | instructions.md | raw reference |
 | InstructionRaw0x | instructions.md | raw opcode |
+| InstructionRaw0tt | instructions.md | raw branch offsets |
 | SwitchElement | instructions.md | key-target pair |
 | SwitchPayload | instructions.md | switch payload |
 
-## dex.immutable.bytecode.iface - 18
+## dex.immutable.bytecode.iface - 20
 
 | Type | File | Role |
 |---|---|---|
@@ -127,6 +129,7 @@
 | LiteralInstruction | instruction-shapes.md | 32-bit literal |
 | OneRegisterInstruction | instruction-shapes.md | one register |
 | VariableRegisterInstruction | instruction-shapes.md | register array |
+| LambdaInstruction | instruction-shapes.md | 25x closure and arguments |
 | PayloadInstruction | instruction-shapes.md | payload marker |
 | RawInstruction | instruction-shapes.md | raw opcode access |
 | RegisterRangeInstruction | instruction-shapes.md | range and count |
@@ -139,6 +142,7 @@
 | VariableFourRegisterInstruction | instruction-shapes.md | four registers |
 | VariableFiveRegisterInstruction | instruction-shapes.md | five registers |
 | WideLiteralInstruction | instruction-shapes.md | 64-bit literal |
+| VerificationErrorInstruction | instruction-shapes.md | verification-failure operand |
 
 ## dex.builder - 4
 
@@ -170,10 +174,14 @@
 | TypeInfo | analysis-types.md | type and depth |
 | TypeResolver | analysis-types.md | assignability |
 
-## collections - 4
+## collections - 8
 
 | Type | File | Role |
 |---|---|---|
+| IndexedSet | collections.md | sorted indexed set |
+| IndexedMap | collections.md | sorted indexed map |
+| ArrayIndexedSet | collections.md | indexed set implementation |
+| ArrayIndexedMap | collections.md | indexed map implementation |
 | IntMap | collections.md | sorted int map |
 | IntSet | collections.md | sorted int set |
 | LongMap | collections.md | sorted long map |
@@ -187,16 +195,17 @@
 | SmaliOptions | smali.md | printer options |
 | SmaliSyntaxException | smali.md | parse error with position |
 
-## Nested types - 40
+## Nested types - 43
 
 | File | Nested |
 |---|---|
-| collections.md | IntMap.Entry, LongMap.Entry |
+| collections.md | IndexedMap.Entry, IntMap.Entry, LongMap.Entry |
 | io.md | DexIO.DexMapEntry, DexIO.ClassHeader, DexIO.DexReaderCache, DexIO.InvalidDexFile, DexIO.NotADexFile |
 | io-options.md | WriteOptions.StringFix, WriteOptions.RawFix |
 | analysis-dataflow.md | Position.Transition, AnalyzedMethod.ValueUsage |
 | analysis-registers.md | Register.Identifier, Register.Undefined, Register.DynamicRegister, Register.Conflict, Register.WidePiece, Register.Constant, Register.ConstantKind, Register.TypedRegister, Register.Primitive, Register.WidePrimitive, Register.Reference, Register.UninitializedRef, RegisterLine.RegisterPair |
 | analysis-classpath.md | ClassPath.ResolutionError, ClassPath.InvocationError, ClassPath.Result, ClassPath.ResolvedField, ClassPath.ResolvedMethod, ClassPath.InvokeType, ClassPath.FieldAccess, ClassPath.CallTarget, ClassPath.CallTarget.Method, ClassPath.CallTarget.DefaultConflict |
 | code-builder-enums.md | CodeBuilder.Op, CodeBuilder.BinOp, CodeBuilder.UnOp, CodeBuilder.Cmp, CodeBuilder.Test, CodeBuilder.InvokeKind |
+| code-emitters.md | CodeBuilder.RawExtension, CodeBuilder.LegacyExtension |
 
 Up: [SKILL.md](../SKILL.md)

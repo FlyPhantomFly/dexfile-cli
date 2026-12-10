@@ -8,12 +8,12 @@ description: Use when starting any task with the io.github.v7878:DexFile library
 `io.github.v7878:DexFile` reads and writes Dalvik executable files from Java and exposes their
 content as an immutable object model that you can inspect, build, rewrite and analyse. It ships as
 two Java modules: `com.v7878.dex` (format, model, instructions, builders, rewriter, analysis,
-collections) and `com.v7878.dex.smali` (a smali parser and printer). It covers dex `009`-`041`,
+collections) and `com.v7878.dex.smali` (a smali parser and printer). It covers dex `007`-`041`,
 compact dex, dex containers, encoded values, debug information and the full instruction set
-including legacy, odex and `/jumbo` forms.
+including legacy, odex, raw, `/jumbo` and experimental lambda forms.
 
-This pack documents the public surface - 169 types in 11 packages - one question per file, with
-complete member lists.
+This pack documents the public surface - 180 documented types (138 top-level) in 11
+packages - one question per file, with complete member lists.
 
 ## When to use it
 
@@ -31,7 +31,7 @@ complete member lists.
 |---|---|---|
 | [references/type-index.md](references/type-index.md) | owner file and role of each type | you know a type but not its file |
 | [references/architecture.md](references/architecture.md) | packages, layers, routes A-E, glossary | you need the API shape or a term |
-| [references/collections.md](references/collections.md) | `IntMap`, `IntSet`, `LongMap`, `LongSet` | you index addresses or registers |
+| [references/collections.md](references/collections.md) | `IndexedSet`, `IndexedMap`, `ArrayIndexedSet`, `ArrayIndexedMap`, `IntMap`, `IntSet`, `LongMap`, `LongSet` | you index members, annotations, addresses or registers |
 | [references/io.md](references/io.md) | `DexIO`, lazy cache, containers, balancing | you read or write bytes |
 | [references/io-options.md](references/io-options.md) | `DexOptions`, `ReadOptions`, `WriteOptions` | parsing or output must change |
 | [references/io-layout.md](references/io-layout.md) | `DexOffsets` constants | you need a field offset or item size |
@@ -47,8 +47,8 @@ complete member lists.
 | [references/values-annotations.md](references/values-annotations.md) | `Annotatable`, `Annotation`, `AnnotationElement` | you attach or read annotations |
 | [references/smali.md](references/smali.md) | `SmaliIO`, `SmaliOptions`, directives | the input or output is smali text |
 | [references/opcodes.md](references/opcodes.md) | `Opcode` constants and predicates | you pick an opcode or ask what one does |
-| [references/instructions.md](references/instructions.md) | 21 carriers, 2 payload classes, format table | you build or downcast an instruction |
-| [references/instruction-shapes.md](references/instruction-shapes.md) | 18 `iface` interfaces | you read operands generically |
+| [references/instructions.md](references/instructions.md) | 23 carriers, 2 payload classes, format table | you build or downcast an instruction |
+| [references/instruction-shapes.md](references/instruction-shapes.md) | 20 `iface` interfaces | you read operands generically |
 | [references/opcode-numbers.md](references/opcode-numbers.md) | `Format`, `Opcodes` | you need a numeric opcode or instruction width |
 | [references/builder-class.md](references/builder-class.md) | `ClassBuilder`, `FieldBuilder`, `MethodBuilder` | you generate a class |
 | [references/code-builder.md](references/code-builder.md) | `CodeBuilder` layout, labels, try/catch, debug | you emit a method body |
@@ -87,11 +87,11 @@ complete member lists.
   `@Internal`, skips copying and adopts your member sets; `ClassDef.raw` still rebuilds the
   interface list (de-duplicated, first-seen order); `unchecked(...)` also skips validation.
 - **Set order is dex order.** Member, annotation, try-block and payload collections are
-  `NavigableSet`s ordered by `compareTo`, and those orders are what a dex file requires. Never
+  `IndexedSet`s ordered by `compareTo`, and those orders are what a dex file requires. Never
   assume insertion order, and never add two elements that compare equal.
-- **Versions.** Reading accepts `DEX009` through `DEX041`, including compact dex; writing supports
-  modern versions (`DEX035` and later, plus `CDEX001`), so legacy input is converted first.
-  `DEX041` is a container, not a code version.
+- **Versions.** Reading accepts `DEX007` through `DEX041`, including compact dex; writing supports
+  every standard version - the legacy `DEX007`, `DEX009`, `DEX012` and `DEX013`, the modern `DEX035`
+  and later, plus `CDEX001`. `DEX041` is a container, not a code version.
 - **Smali printing.** `SmaliIO.print*` with `SmaliOptions` turns a model back into smali text; the
   output re-parses to an equal model for bodies in the canonical layout this library emits (payloads
   at the end behind an alignment `nop`, debug items and try ranges on instruction boundaries),
@@ -106,13 +106,16 @@ complete member lists.
 ## Gotchas
 
 - `compareTo` is the dex slot key, `equals` the whole object: two methods with the same signature but
-  different bodies compare equal yet are not `equals`. A `NavigableSet` keeps one of them, `of(...)`
+  different bodies compare equal yet are not `equals`. An `IndexedSet` keeps one of them, `of(...)`
   rejects such a pair and `with*` replaces; `equals`/`hashCode` always cover every field.
-- A set built with a custom comparator through `raw`/`unchecked` makes `equals`/`hashCode` throw
-  `IllegalArgumentException`: the model requires natural ordering.
-- Member/annotation collections passed to `raw(...)` become the model's storage, so mutating them
-  later changes an immutable object; the `ClassDef` interface list is copied instead (duplicates
-  dropped, first-seen order).
+- `subSet`/`subMap` of a mutable indexed container return a detached frozen snapshot, not a live
+  view; a frozen parent gives a zero-copy window instead. The map's `keySet`/`entrySet`/`values`
+  are the live views over the parent itself.
+- The indexed containers are `Iterable`-rooted own APIs with no `java.util` collection interface:
+  `new ArrayList<>(set)` does not compile - export through `toArray`/`stream` (collections.md).
+- Member/annotation collections passed to `raw(...)` become the model's storage and are frozen in
+  the same call, so your own reference starts throwing `UnsupportedOperationException` on
+  mutation; the `ClassDef` interface list is copied instead (duplicates dropped, first-seen order).
 - `TypeId.raw(String)` skips validation and takes the leading `[` count as `array_depth`, so a
   malformed descriptor reaches `getDescriptor()`, `getShorty()` and every array query unchecked.
 - `IntMap` removal only writes a tombstone; the pair disappears on the next compacting call, while
@@ -121,10 +124,12 @@ complete member lists.
   rarely `-1`.
 - `freeze()` returns `this`; `duplicate()` returns `this` when frozen and a writable copy when
   mutable, as does the copy constructor.
-- A `const-string` index above 65535 fails unless `WriteOptions.StringFix` is set; the same limit
-  drives `balanceAll` and `DEX041` containers.
-- Legacy `DEX009`/`DEX013` input can be read but not written; it must pass through
-  `LegacyRewriter` first.
+- A `const-string` index above 65535 fails unless `WriteOptions.StringFix` is set.
+  `balanceAll` counts only the type, proto, field, method, method handle and call site pools,
+  never strings, so a balanced part may hold more than 65534 strings and then writes only with
+  a jumbo-capable `StringFix`; those counted limits drive `balanceAll` and `DEX041` containers.
+- A legacy write target drops or reshapes what its format cannot carry; the recipe is in
+  `io-options.md`.
 - `Dex` is an ordered list, not a set: duplicates are allowed and never checked, `findClass` returns
   the first match, and `DexIO.read(..., ids)` repeats a class for a repeated index.
 - `MethodImplementation == null` means `abstract` or `native`, so a loop over instructions must

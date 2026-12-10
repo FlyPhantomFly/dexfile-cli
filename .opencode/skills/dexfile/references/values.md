@@ -34,7 +34,7 @@ Invariant: the tag decides the class, so `compareTo` casts without checking; it 
 |---|---|
 | `public abstract ValueType getValueType()` | the tag |
 | `public TypeId getType()` | derived from the tag; overridden by EncodedAnnotation |
-| `public char getShorty()` | shorty of `getType()`: `V`, `I`, `J`, `D`, `F`, `Z`, `B`, `S`, `C` or `L` |
+| `public char getShorty()` | shorty of `getType()`: `I`, `J`, `D`, `F`, `Z`, `B`, `S`, `C` or `L` |
 | `public abstract boolean isDefault()` | true for the zero of the type |
 | `public static EncodedValue defaultValue(TypeId type)` | by shorty: Z gives FALSE, B S C I J F D give of(0), L gives EncodedNull; V raises `IllegalArgumentException` |
 | `public static EncodedValue ofValue(Object obj)` | in order: null (`EncodedNull.INSTANCE`), EncodedValue, the eight boxed primitives, String, TypeId, ProtoId, MethodId, FieldId, MethodHandleId, CommonAnnotation, Class, MethodType, Executable, Field, Enum, then MethodHandle and reflection annotations raise `UnsupportedOperationException` (not implemented), then the eight primitive arrays, Object[], any Iterable, else `IllegalArgumentException` |
@@ -305,18 +305,18 @@ Invariant: untyped and order-sensitive; emptiness is canonical, so `of()`, `of(n
 
 `public final class EncodedAnnotation extends EncodedValue implements CommonAnnotation`
 
-Invariant: elements live in a name-ordered set, so the written order is name order; `of` rejects a duplicate name with `IllegalArgumentException`, while `raw` and a plain `TreeSet` keep the first.
+Invariant: elements live in a name-ordered set, so the written order is name order; `of` rejects a duplicate name with `IllegalArgumentException`, while a set built for `raw` keeps the first.
 
 **Methods**
 
 | Signature |
 |---|
-| `@Internal public static EncodedAnnotation raw(TypeId, NavigableSet<AnnotationElement>)` |
+| `@Internal public static EncodedAnnotation raw(TypeId, IndexedSet<AnnotationElement>)` |
 | `public static EncodedAnnotation of(TypeId, Iterable<AnnotationElement>)` |
 | `public static EncodedAnnotation of(TypeId, AnnotationElement...)` |
 | `public static EncodedAnnotation of(CommonAnnotation)` |
 | `public TypeId getType()` |
-| `public NavigableSet<AnnotationElement> getElements()` |
+| `public IndexedSet<AnnotationElement> getElements()` |
 | `public ValueType getValueType()` |
 | `public boolean isDefault()` |
 | `public int hashCode()` |

@@ -12,17 +12,17 @@ argument to `of` is empty (model-invariants.md).
 Invariant: `0 <= register_count <= 65535`; try blocks may not overlap and, with their handler
 addresses, must fit the code; a body is detached from its `MethodDef` and may be shared.
 
-**Constructors** — `private MethodImplementation(int register_count, List<Instruction> instructions, NavigableSet<TryBlock> try_blocks, List<DebugItem> debug_items)`
+**Constructors** — `private MethodImplementation(int register_count, List<Instruction> instructions, IndexedSet<TryBlock> try_blocks, List<DebugItem> debug_items)`
 
 **Methods**
 
 | Signature | Note |
 |---|---|
-| `@Internal public static MethodImplementation raw(int register_count, List<Instruction> instructions, NavigableSet<TryBlock> try_blocks, List<DebugItem> debug_items)` | no copy; set already sorted |
+| `@Internal public static MethodImplementation raw(int register_count, List<Instruction> instructions, IndexedSet<TryBlock> try_blocks, List<DebugItem> debug_items)` | no copy; set already sorted |
 | `public static MethodImplementation of(int register_count, Iterable<Instruction> instructions, Iterable<TryBlock> try_blocks, Iterable<DebugItem> debug_items)` | copies, sorts try blocks; duplicate range → `IllegalArgumentException` |
 | `public int getRegisterCount()` | `registers_size`, parameters included |
 | `public List<Instruction> getInstructions()` | |
-| `public NavigableSet<TryBlock> getTryBlocks()` | |
+| `public IndexedSet<TryBlock> getTryBlocks()` | |
 | `public TryBlock getTryBlock(int address)` | covering block or `null`; end exclusive |
 | `public List<DebugItem> getDebugItems()` | stored order, addresses unchecked |
 | `public int hashCode()` | |
@@ -86,7 +86,7 @@ The constructor walks the sorted set and throws as soon as
 | `[0,2)` and `[4,6)` | accepted, gap |
 | `[0,2)` and `[2,4)` | accepted, adjacent (`2 < 2` is false) |
 | `[0,4)` with `[2,6)` or `[0,2)` | `IllegalArgumentException` (out of order / overlap) |
-| `[0,4)` twice, different handlers | `of` throws `IllegalArgumentException` (duplicate block); `raw` + a plain `TreeSet` keeps the first |
+| `[0,4)` twice, different handlers | `of` throws `IllegalArgumentException` (duplicate block); a set built for `raw` keeps the first |
 | `[3,3)` with a catch-all | accepted, covers nothing |
 
 | Check | Exception |

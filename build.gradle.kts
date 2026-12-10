@@ -6,16 +6,17 @@ plugins {
 }
 
 group = "io.github.flyphantomfly"
-version = "0.5.1"
+version = "0.6.0"
 
 repositories {
     mavenCentral()
 }
 
 dependencies {
-    // Vendored upstream dev @ b0a4837 (unreleased: lambda opcodes, Opcode.candidates) —
-    // see vendor/README.md; revert to Maven pins when upstream tags the next release.
-    implementation(files("vendor/DexFile-b0a4837.jar", "vendor/Smali-b0a4837.jar"))
+    // Vendored upstream dev @ 5f12c35 (unreleased: dex007/012 read+write,
+    // milestone writing, version-aware candidates) — see vendor/README.md;
+    // revert to Maven pins when upstream tags the next release.
+    implementation(files("vendor/DexFile-5f12c35.jar", "vendor/Smali-5f12c35.jar"))
     // runtime deps the vendored POMs don't carry (files() deps resolve nothing transitively)
     implementation("io.github.vova7878:AndroidMisc:v1.0.1")
     implementation("org.antlr:antlr4-runtime:4.13.2")

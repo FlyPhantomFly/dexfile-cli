@@ -38,13 +38,13 @@ Invariant: `type`, `superclass` and every interface must be reference types - no
 `null` is checked before those rules; the interface list is always de-duplicated keeping first-seen
 order.
 
-**Constructors** — `private ClassDef(TypeId, int, TypeId, List<TypeId>, String, NavigableSet<FieldDef>, NavigableSet<MethodDef>, NavigableSet<Annotation>)`
+**Constructors** — `private ClassDef(TypeId, int, TypeId, List<TypeId>, String, IndexedSet<FieldDef>, IndexedSet<MethodDef>, IndexedSet<Annotation>)`
 
 **Methods**
 
 | Signature | Note |
 |---|---|
-| `@Internal public static ClassDef raw(TypeId type, int access_flags, TypeId superclass, List<TypeId> interfaces, String source_file, NavigableSet<FieldDef> fields, NavigableSet<MethodDef> methods, NavigableSet<Annotation> annotations)` | sets adopted without copy; the interface list is always rebuilt (duplicates dropped, first-seen order, unmodifiable); scalars and the reference-only rule validated |
+| `@Internal public static ClassDef raw(TypeId type, int access_flags, TypeId superclass, List<TypeId> interfaces, String source_file, IndexedSet<FieldDef> fields, IndexedSet<MethodDef> methods, IndexedSet<Annotation> annotations)` | sets adopted without copy and frozen; the interface list is always rebuilt (duplicates dropped, first-seen order, unmodifiable); scalars and the reference-only rule validated |
 | `public static ClassDef of(TypeId type, int access_flags, TypeId superclass, Iterable<TypeId> interfaces, String source_file, Iterable<FieldDef> fields, Iterable<MethodDef> methods, Iterable<Annotation> annotations)` | copies |
 | `public TypeId getType()` | |
 | `public int getAccessFlags()` | |
@@ -53,26 +53,26 @@ order.
 | `public TypeId getSuperclass()` | |
 | `public List<TypeId> getInterfaces()` | unmodifiable, order kept |
 | `public String getSourceFile()` | |
-| `public NavigableSet<FieldDef> getFields()` | static → instance, name, type |
-| `public NavigableSet<FieldDef> getStaticFields()` | view of the prefix |
+| `public IndexedSet<FieldDef> getFields()` | static → instance, name, type |
+| `public IndexedSet<FieldDef> getStaticFields()` | cached window of the prefix |
 | `public FieldDef findStaticField(String name, TypeId type)` | |
 | `public FieldDef findStaticField(FieldId id)` | |
-| `public NavigableSet<FieldDef> getInstanceFields()` | view of the suffix |
+| `public IndexedSet<FieldDef> getInstanceFields()` | cached window of the suffix |
 | `public FieldDef findInstanceField(String name, TypeId type)` | |
 | `public FieldDef findInstanceField(FieldId id)` | |
 | `public FieldDef findField(String name, TypeId type)` | instance → static |
 | `public FieldDef findField(FieldId id)` | |
-| `public NavigableSet<MethodDef> getMethods()` | direct → virtual, name, return, params |
-| `public NavigableSet<MethodDef> getDirectMethods()` | view of the prefix |
+| `public IndexedSet<MethodDef> getMethods()` | direct → virtual, name, return, params |
+| `public IndexedSet<MethodDef> getDirectMethods()` | cached window of the prefix |
 | `public MethodDef findDirectMethod(String name, ProtoId proto)` | |
 | `public MethodDef findDirectMethod(MethodId id)` | |
 | `public MethodDef findClassInitializer()` | `<clinit>` with `()V` |
-| `public NavigableSet<MethodDef> getVirtualMethods()` | view of the suffix |
+| `public IndexedSet<MethodDef> getVirtualMethods()` | cached window of the suffix |
 | `public MethodDef findVirtualMethod(String name, ProtoId proto)` | |
 | `public MethodDef findVirtualMethod(MethodId id)` | |
 | `public MethodDef findMethod(String name, ProtoId proto)` | virtual → direct |
 | `public MethodDef findMethod(MethodId id)` | |
-| `public NavigableSet<Annotation> getAnnotations()` | |
+| `public IndexedSet<Annotation> getAnnotations()` | |
 | `public String toString()` | `ClassDef{type=Lfoo; flags=[public final] superclass=Lbar; interfaces=[...] source=Foo.java fields=N methods=N annotations=N}`; optional parts omitted, inner-class flags not printed |
 | `public int hashCode()` | |
 | `public boolean equals(Object)` | |
@@ -102,13 +102,13 @@ Invariant: a non-`null` initial value requires `ACC_STATIC`; its shorty must mat
 `null` name/type/annotations are checked before that rule, so with two errors the caller sees
 `NullPointerException`.
 
-**Constructors** — `private FieldDef(String, TypeId, int, int, EncodedValue, NavigableSet<Annotation>)`
+**Constructors** — `private FieldDef(String, TypeId, int, int, EncodedValue, IndexedSet<Annotation>)`
 
 **Methods**
 
 | Signature | Note |
 |---|---|
-| `@Internal public static FieldDef raw(String name, TypeId type, int access_flags, int hiddenapi_flags, EncodedValue initial_value, NavigableSet<Annotation> annotations)` | no copy; scalars validated |
+| `@Internal public static FieldDef raw(String name, TypeId type, int access_flags, int hiddenapi_flags, EncodedValue initial_value, IndexedSet<Annotation> annotations)` | no copy; scalars validated |
 | `public static FieldDef of(String name, TypeId type, int access_flags, int hiddenapi_flags, EncodedValue initial_value, Iterable<Annotation> annotations)` | copies |
 | `public String getName()` | |
 | `public TypeId getType()` | |
@@ -117,7 +117,7 @@ Invariant: a non-`null` initial value requires `ACC_STATIC`; its shorty must mat
 | `public boolean isInstance()` | |
 | `public int getHiddenApiFlags()` | |
 | `public EncodedValue getInitialValue()` | `null` unless set |
-| `public NavigableSet<Annotation> getAnnotations()` | |
+| `public IndexedSet<Annotation> getAnnotations()` | |
 | `public int hashCode()` | flags, hiddenapi, name, type, value, annotations |
 | `public boolean equals(Object)` | same components |
 | `public String toString()` | `FieldDef{flags=[public static] name=f type=I hiddenapi=0x00000000 annotations=N}` |
@@ -132,20 +132,20 @@ Invariant: `<init>`/`<clinit>` force `ACC_CONSTRUCTOR`; `<init>` is non-static a
 `register_count >= countFullInputRegisters()`; a `void` parameter is rejected
 (`IllegalArgumentException`).
 
-**Constructors** — `private MethodDef(String, TypeId, List<Parameter>, int, int, MethodImplementation, NavigableSet<Annotation>)`
+**Constructors** — `private MethodDef(String, TypeId, List<Parameter>, int, int, MethodImplementation, IndexedSet<Annotation>)`
 
 **Methods**
 
 | Signature | Note |
 |---|---|
-| `@Internal public static MethodDef unchecked(String name, TypeId return_type, List<Parameter> parameters, int access_flags, int hiddenapi_flags, MethodImplementation implementation, NavigableSet<Annotation> annotations)` | no flag or body checks; `null` arguments and `void` parameters still rejected |
-| `@Internal public static MethodDef raw(String name, TypeId return_type, List<Parameter> parameters, int access_flags, int hiddenapi_flags, MethodImplementation implementation, NavigableSet<Annotation> annotations)` | validates, no copy |
+| `@Internal public static MethodDef unchecked(String name, TypeId return_type, List<Parameter> parameters, int access_flags, int hiddenapi_flags, MethodImplementation implementation, IndexedSet<Annotation> annotations)` | no flag or body checks; `null` arguments and `void` parameters still rejected |
+| `@Internal public static MethodDef raw(String name, TypeId return_type, List<Parameter> parameters, int access_flags, int hiddenapi_flags, MethodImplementation implementation, IndexedSet<Annotation> annotations)` | validates, no copy |
 | `public static MethodDef of(String name, TypeId return_type, Iterable<Parameter> parameters, int access_flags, int hiddenapi_flags, MethodImplementation implementation, Iterable<Annotation> annotations)` | copies, then `raw` |
 | `public String getName()` | |
 | `public TypeId getReturnType()` | |
 | `public List<Parameter> getParameters()` | stored list |
 | `public List<TypeId> getParameterTypes()` | live view |
-| `public ProtoId getProto()` | new per call, no `this` |
+| `public ProtoId getProto()` | may be new, no `this` |
 | `public ProtoId callProto(TypeId declaring_class)` | prepends `declaring_class` unless static; `null` rejected for both |
 | `public String computeShorty()` | return + parameters |
 | `public String computeFullShorty()` | adds `L` for `this` |
@@ -159,7 +159,7 @@ Invariant: `<init>`/`<clinit>` force `ACC_CONSTRUCTOR`; `<init>` is non-static a
 | `public boolean isVirtual()` | |
 | `public int getHiddenApiFlags()` | |
 | `public MethodImplementation getImplementation()` | `null` for `abstract`/`native` |
-| `public NavigableSet<Annotation> getAnnotations()` | |
+| `public IndexedSet<Annotation> getAnnotations()` | |
 | `public int hashCode()` | |
 | `public boolean equals(Object)` | |
 | `public String toString()` | `MethodDef{flags=[public] name=m proto=()V hiddenapi=0x00000000 annotations=N}` |
@@ -173,13 +173,13 @@ Invariant: `name` may be `null` ("unknown", not empty); a `void` parameter type 
 (`IllegalArgumentException`); parameters are positional and
 not `Comparable`.
 
-**Constructors** — `private Parameter(TypeId, String, NavigableSet<Annotation>)`
+**Constructors** — `private Parameter(TypeId, String, IndexedSet<Annotation>)`
 
 **Methods**
 
 | Signature | Note |
 |---|---|
-| `@Internal public static Parameter raw(TypeId type, String name, NavigableSet<Annotation> annotations)` | no copy |
+| `@Internal public static Parameter raw(TypeId type, String name, IndexedSet<Annotation> annotations)` | no copy |
 | `public static Parameter of(TypeId type, String name, Iterable<Annotation> annotations)` | copies |
 | `public static Parameter of(TypeId type, String name)` | |
 | `public static Parameter of(TypeId type)` | |
@@ -187,22 +187,22 @@ not `Comparable`.
 | `public static List<Parameter> listOf(TypeId... types)` | |
 | `public TypeId getType()` | |
 | `public String getName()` | may be `null` |
-| `public NavigableSet<Annotation> getAnnotations()` | |
+| `public IndexedSet<Annotation> getAnnotations()` | |
 | `public int hashCode()` | |
 | `public boolean equals(Object)` | |
 | `public String toString()` | `Parameter{type=I name=<unnamed> annotations=N}` (`<unnamed>` for a `null` name) |
 
 ## Set order
 
-The sets keep dex order, which is why they are `NavigableSet`s:
+The sets keep dex order, which is why they are `IndexedSet`s:
 
 - `FieldDef.compareTo`: static before instance → name → type.
 - `MethodDef.compareTo`: direct before virtual → name → return type → parameter types.
-- `getStaticFields()`/`getInstanceFields()` and `getDirectMethods()`/`getVirtualMethods()` are live
-  views of the prefix and the suffix of `getFields()`/`getMethods()`.
+- `getStaticFields()`/`getInstanceFields()` and `getDirectMethods()`/`getVirtualMethods()` are cached
+  window views of the prefix and the suffix of `getFields()`/`getMethods()`.
 
 A set is keyed by `compareTo`, not `equals`: elements that compare equal are one element. `of(...)`
-rejects such a pair, a `TreeSet` keeps the first, `ClassBuilder.with*` replaces the old entry.
+rejects such a pair, an `IndexedSet` keeps the first, `ClassBuilder.with*` replaces the old entry.
 
 ## Lookup rules
 

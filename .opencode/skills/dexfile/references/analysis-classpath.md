@@ -9,7 +9,7 @@ cached per query key, so treat the mapper as fixed.
 
 `public class ClassPath`
 
-Invariant: every entry point normalises an array `TypeId` to `java.lang.Object`.
+Invariant: every query except `resolveClass` normalises an array `TypeId` to `java.lang.Object`.
 
 **Constructors** — `public ClassPath(Function<TypeId, ClassDef> mapper)`
 

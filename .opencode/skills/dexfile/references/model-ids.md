@@ -166,7 +166,7 @@ Invariant: `isConstructor()` looks at the name only: a `MethodId` carries no fla
 | `public static MethodId constructor(TypeId declaring_class, TypeId... parameters)` | `null` array = empty |
 | `public static MethodId static_constructor(TypeId declaring_class)` | `<clinit>`, `()V` |
 | `public static MethodId of(Executable ex)` | static constructor → `<clinit>` |
-| `public static MethodId of(String descriptor)` | first `->`, first `(` after it |
+| `public static MethodId of(String descriptor)` | first `->`, last `(` |
 | `public String getDescriptor()` | |
 | `public TypeId getDeclaringClass()` | |
 | `public String getName()` | |
@@ -229,6 +229,7 @@ a different name are unequal; `toString()` is a debug view, not an API contract.
 | `public String getMethodName()` | |
 | `public ProtoId getMethodProto()` | |
 | `public List<EncodedValue> getExtraArguments()` | |
+| `public EncodedArray getEncodedArray()` | handle, name, proto, extras; may be new |
 | `public int hashCode()` | |
 | `public boolean equals(Object)` | |
 | `public int compareTo(CallSiteId)` | |

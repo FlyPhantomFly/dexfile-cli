@@ -20,9 +20,9 @@ Invariant: a staging area — `finish()` is the first place that checks the supe
 | `public TypeId getSuperclass()` |  |
 | `public List<TypeId> getInterfaces()` | live |
 | `public String getSourceFile()` |  |
-| `public NavigableSet<FieldDef> getFields()` | live |
-| `public NavigableSet<MethodDef> getMethods()` |  |
-| `public NavigableSet<Annotation> getAnnotations()` | live |
+| `public IndexedSet<FieldDef> getFields()` | live |
+| `public IndexedSet<MethodDef> getMethods()` |  |
+| `public IndexedSet<Annotation> getAnnotations()` | live |
 | `public static ClassBuilder newInstance()` |  |
 | `public ClassDef finish()` | `ClassDef.of` |
 | `public static ClassDef build(Consumer<ClassBuilder>)` |  |
@@ -88,7 +88,7 @@ Invariant: `of(FieldId)` copies identity only; `withHiddenApiFlags` stores the w
 | `public int getAccessFlags()` |  |
 | `public int getHiddenApiFlags()` |  |
 | `public EncodedValue getInitialValue()` |  |
-| `public NavigableSet<Annotation> getAnnotations()` | live |
+| `public IndexedSet<Annotation> getAnnotations()` | live |
 | `public static FieldBuilder newInstance()` |  |
 | `public FieldDef finish()` | `FieldDef.of` |
 | `public static FieldDef build(Consumer<FieldBuilder>)` |  |
@@ -129,7 +129,7 @@ Invariant: the parameter list is all-or-nothing — every `withProto`/`withParam
 | `public int getAccessFlags()` |  |
 | `public int getHiddenApiFlags()` |  |
 | `public MethodImplementation getImplementation()` |  |
-| `public NavigableSet<Annotation> getAnnotations()` | live |
+| `public IndexedSet<Annotation> getAnnotations()` | live |
 | `public static MethodBuilder newInstance()` |  |
 | `public MethodDef finish()` | `MethodDef.of`; an unset name or return type → `IllegalStateException` stating what is missing |
 | `public static MethodDef build(Consumer<MethodBuilder>)` |  |
@@ -167,7 +167,7 @@ Invariant: the parameter list is all-or-nothing — every `withProto`/`withParam
 
 `setX` clears and adds every argument; `withX` adds each argument after removing the element with the same
 dex key (`compareTo`), so the last value wins; `withoutX` removes every occurrence (`List.removeAll` for
-interfaces, `TreeSet.remove` for sets). `setX(null)` clears, `withX(null)`/`withoutX(null)` do nothing
+interfaces, the indexed set's key remove for sets). `setX(null)` clears, `withX(null)`/`withoutX(null)` do nothing
 (a `null` collection is empty, varargs arrays included - model-invariants.md), and no builder rejects
 a duplicate — `ClassDef.of` does. Keys are (`static`, name, type) and (`direct`, name, return type,
 parameter types). `withInterfaces` is the one `with*` that appends without deduplicating; `finish()` keeps

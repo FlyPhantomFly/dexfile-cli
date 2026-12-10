@@ -2,7 +2,7 @@ Up: [SKILL.md](../SKILL.md)
 
 # Options
 
-`DexOptions` is the sealed base of `ReadOptions` and `WriteOptions`: the six settings shared by
+`DexOptions` is the sealed base of `ReadOptions` and `WriteOptions`: the seven settings shared by
 both directions. Option objects are immutable - a `with…` method returns a new instance, keeps the
 other fields and never calls `validate()`, so an inconsistent combination is accepted when built
 and rejected when used. The constructor clamps the target API to `37`, so every construction path
@@ -11,8 +11,8 @@ and rejected when used. The constructor clamps the target API to `37`, so every 
 lower `dex_version` stays.
 
 `SmaliOptions`, the option class of the smali printer (`SmaliIO.print*`), is separate from this
-hierarchy: seven independent switches in the same immutable `defaultOptions()`/`withXxx` style,
-no base class and no `validate()` - `smali.md` documents it. Reading smali needs no options.
+hierarchy: the same immutable `defaultOptions()`/`withXxx` style, no base class, and its own
+`verify()` for the information options - `smali.md` documents it. Reading smali needs no options.
 
 ## com.v7878.dex.DexOptions
 
@@ -29,7 +29,7 @@ what lets `with…` return `ReadOptions` or `WriteOptions`.
 | `protected final boolean art` | `true` = ART, `false` = Dalvik |
 | `protected final boolean odex` | allow odex-only instructions |
 | `protected final boolean expanded` | allow `dex\n036` jumbo, API 14-15 only |
-| `protected final boolean experimental_lambda` | allow the lambda opcodes, API 24-25 only |
+| `protected final boolean experimental_lambda` | allow the Android 7.x lambda opcodes, API 24-25 only |
 | `protected final boolean hiddenapi` | hiddenapi flags, API 28+ |
 | `protected final boolean debug_info` | keep debug information |
 
@@ -49,7 +49,7 @@ what lets `with…` return `ReadOptions` or `WriteOptions`.
 | `public boolean hasExpandedInstructions()` | |
 | `public D withExpandedInstructions(boolean expanded)` | |
 | `public boolean hasLambdaInstructions()` | |
-| `public D withLambdaInstructions(boolean experimental_lambda)` | API 24-25 only |
+| `public D withLambdaInstructions(boolean experimental_lambda)` | |
 | `public boolean hasHiddenApiFlags()` | |
 | `public D withHiddenApiFlags(boolean hiddenapi)` | |
 | `public boolean hasDebugInfo()` | |
@@ -60,12 +60,13 @@ before `art` is derived; `art` = `api > 20`; `odex` = `true` on Android, `false`
 `expanded` = `14 <= api && api <= 15`; `experimental_lambda` = `false`; `hiddenapi` = `false`;
 `debug_info` = `true`. `odex` and `expanded` are independent: odex is an instruction-set switch,
 not an odex container, and legacy `m-*` opcodes follow the dex version, not either flag.
+`experimental_lambda` is opt-in everywhere and legal only at api 24-25.
 
 **Validation rules**, in this order:
 
 | Rule | Exception |
 |---|---|
-| target API range `-1` … `37` | `IllegalArgumentException` |
+| target API range `-4` … `37` | `IllegalArgumentException` |
 | `art` requires `api >= 19`; Dalvik requires `api <= 20` | `IllegalArgumentException` |
 | `hiddenapi` requires `api >= 28` | `IllegalArgumentException` |
 | `expanded` requires `14 <= api <= 15` | `IllegalArgumentException` |
@@ -76,14 +77,16 @@ API 19-20 accept both runtimes; below 19 only Dalvik; above 20 only ART.
 
 **Interaction matrix** (`odex` and `debug_info` are free at every row):
 
-| Target API | `art` | `hiddenapi` | `expanded` | Valid |
-|---|---|---|---|---|
-| `-1` … `13` | `false` | `false` | `false` | yes |
-| `14` … `15` | `false` | `false` | `false` or `true` | yes |
-| `16` … `18` | `false` | `false` | `false` | yes |
-| `19` … `20` | `false` or `true` | `false` | `false` | yes |
-| `21` … `27` | `true` | `false` | `false` | yes |
-| `28` … `37` | `true` | `false` or `true` | `false` | yes |
+| Target API | `art` | `hiddenapi` | `expanded` | `lambda` | Valid |
+|---|---|---|---|---|---|
+| `-4` … `13` | `false` | `false` | `false` | `false` | yes |
+| `14` … `15` | `false` | `false` | `false` or `true` | `false` | yes |
+| `16` … `18` | `false` | `false` | `false` | `false` | yes |
+| `19` … `20` | `false` or `true` | `false` | `false` | `false` | yes |
+| `21` … `23` | `true` | `false` | `false` | `false` | yes |
+| `24` … `25` | `true` | `false` | `false` | `false` or `true` | yes |
+| `26` … `27` | `true` | `false` | `false` | `false` | yes |
+| `28` … `37` | `true` | `false` or `true` | `false` | `false` | yes |
 
 `dup` contract: every `with…` delegates to it and both subclasses copy their own fields, so
 `ReadOptions.withTargetApi(...)` keeps the read switches and `WriteOptions.withTargetForArt(...)`
@@ -111,7 +114,7 @@ the file are decoded.
 
 | Switch off | Effect |
 |---|---|
-| annotations | `DEX035`+: class, field, method and parameter sets are empty, no annotation directory is parsed; `DEX009`/`DEX013` synthesise a `Throws` annotation from the throws list only when this switch is on - with it off such a method has no annotations at all (the throws list is not exposed elsewhere) |
+| annotations | `DEX035`+ and `DEX013`/`DEX012`: class, field, method and parameter sets are empty and no annotation directory is parsed; `DEX009`/`DEX012`/`DEX013` synthesise a `Throws` annotation from the throws list only when this switch is on - with it off such a method has no annotations at all (the throws list is not exposed elsewhere); `DEX007` has no annotations and no throws list to synthesise |
 | field values | `FieldDef.getInitialValue()` is `null`, also for `static final` fields |
 | method bodies | a method with a `code_item` gets an empty `MethodImplementation` (255 registers, no instructions, no try blocks, no debug items); `abstract`/`native` keep `null` |
 | debug info | debug items and parameter names are dropped |
@@ -125,10 +128,11 @@ placeholder: it is not executable and not a correct implementation. Read with bo
 inspecting, rewriting or running code.
 
 The reader calls `DexVersion.checkApi(options.getTargetApi())`: the default API 26 cannot read
-`DEX036`, `DEX039`, `DEX040`, `DEX041`, `CDEX001`, `DEX009` or `DEX013`. Set `-1` for `dex\n009` and
-`0` for `dex\n013` (both with `withTargetForArt(false)`), `>= 35` for `dex\n041`, `28`-`35` for
-`cdex001`. Raising the API does not lower `art`, so `withTargetApi(0)` alone still fails
-`validate()`; use `withTargetApi(0).withTargetForArt(false)`.
+`DEX036`, `DEX039`, `DEX040`, `DEX041`, `CDEX001`, `DEX007`, `DEX009`, `DEX012` or `DEX013`. Set
+`-4` for `dex\n007`, `-3`…`-2` for `dex\n009`, `-1` for `dex\n012` and `0` for `dex\n013` (all
+with `withTargetForArt(false)`), `>= 35` for `dex\n041`, `28`-`35` for `cdex001`. Raising the API
+does not lower `art`, so `withTargetApi(0)` alone still fails `validate()`; use
+`withTargetApi(0).withTargetForArt(false)`.
 
 ## com.v7878.dex.WriteOptions
 
@@ -153,10 +157,19 @@ Invariant: `dex_version` is computed once at construction (`DexVersion.forApi(ap
 | `public WriteOptions withStringFix(StringFix string_fix)` | |
 | `public RawFix getRawFix()` | |
 | `public WriteOptions withRawFix(RawFix raw_fix)` | |
+| `public float getClassSizeHint()` | buffer sizing prior, see below |
+| `public WriteOptions withClassSizeHint(float class_size_hint)` | clamps to `[0, 1]`, `NaN` becomes the default |
 | `public static WriteOptions defaultOptions()` | defaults below |
 
 Defaults: `dex_version` = `DexVersion.forApi(api)`, `string_fix` = `FIX_JUMBO`, `raw_fix` =
-`DO_NOT_TOUCH`, `compact_flags` = `null`, `sort_defs` = `false`. Off-device (`api = 26`) that is
+`DO_NOT_TOUCH`, `compact_flags` = `null`, `sort_defs` = `false`, `class_size_hint` = `0.7`.
+`class_size_hint` is a prior for the initial output buffer capacity: `0` = very small classes,
+`1` = very large classes of a typical application. The writer combines it with the class count
+to pre-allocate the output buffer - a container write sums the per-component estimates, which
+over-estimates and is safe, and without debug info the estimate shrinks by a measured factor;
+written bytes never depend on it, a wrong value only costs
+buffer regrowth. `withClassSizeHint` clamps to `[0, 1]`, `NaN` becomes the default.
+Off-device (`api = 26`) that is
 `DEX038`; on an Android 35 device the default object already has `DEX041`, so `write` produces a
 one-component container - call `withDexVersion(DexVersion.DEX038)` for a plain file. A container
 needs at least one component: `writeDexContainer` with none throws `IllegalArgumentException`.
@@ -180,6 +193,23 @@ them.
 `withClassSorting(true)` reorders `class_defs` so every superclass and interface precedes its
 referrer and raises `IllegalStateException` for a duplicate class type or a hierarchy cycle; without
 sorting the model order is written as-is.
+
+A legacy target needs its milestone API window, the Dalvik runtime and the explicit version:
+`WriteOptions.defaultOptions().withTargetApi(-4).withTargetForArt(false).withDexVersion(DexVersion.DEX007)`
+writes `dex\n007`; use `-3` or `-2` with `DexVersion.DEX009` for `dex\n009`, `-1` with
+`DexVersion.DEX012` for `dex\n012` and `0` with `DexVersion.DEX013` for `dex\n013`
+(`withTargetApi` does not re-derive `dex_version`, so the explicit `withDexVersion` is required).
+`StringFix` and
+`RawFix` behave as in the modern writer, but both are no-ops for models the legacy readers
+produce: no milestone version has the jumbo or raw forms they repair, so an overflowing
+`const-string` fails the write whatever the setting. The raw and wrapper forms are common
+opcodes present in every milestone table, so a hand-built model may carry them and `RawFix`
+rewrites them on a legacy target too, and `FIX_ALL` downgrades a jumbo to `const-string`. Any
+fix trigger also engages the far-branch machinery of a legacy rewrite: every `goto` is
+re-emitted as `m-goto/24` (`GOTO_16`/`GOTO_32` have no milestone form and fail the write), and
+an `m-*` switch whose targets exceed the payload's signed 16-bit range grows a per-key
+intermediate `m-goto/24` between payload and target, so branches beyond the 16-bit range still
+write.
 
 ## com.v7878.dex.WriteOptions.StringFix
 
@@ -211,6 +241,8 @@ form for every string constant, so the output is not byte-identical to the input
 | `public static RawFix[] values()` | |
 | `public static RawFix valueOf(String name)` | |
 
-`DO_NOT_TOUCH` (default) keeps every instruction exactly as modelled; `USE_WRAPPER` replaces
-`RAW`/`RAW_ALIGNED`/`RAW_REF`/`RAW_REF_JUMBO` with the corresponding wrapper opcode; `USE_RAW`
-replaces `WRAPPER_RAW*` with the plain raw instruction.
+`DO_NOT_TOUCH` (default) keeps every instruction exactly as modelled; `USE_WRAPPER` replaces the
+raw spellings - `RAW`, `RAW_ALIGNED`, `RAW_REF`, `RAW_REF_JUMBO`, `RAW_BRANCH_16`,
+`RAW_BRANCH_32` - with the corresponding wrapper opcode; `USE_RAW` replaces every `WRAPPER_RAW*`
+with the plain raw instruction. A rewrite re-emits a raw-branch through labels, so size changes
+elsewhere in the method cannot corrupt its offsets.

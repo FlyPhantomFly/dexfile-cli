@@ -4,8 +4,8 @@
 instruction the register file before and after, the registers read and written, the CFG edges and four
 flags. Preconditions: non-null class and def, `getImplementation() != null` (else
 `IllegalArgumentException`), non-empty code (else `AnalysisException`). Only the modern standard
-opcode set is analysed: an odex, legacy, expanded or raw opcode fails with `AnalysisException` on
-the scan stage, dead or not.
+opcode set is analysed: an odex, legacy, expanded, raw or experimental-lambda opcode fails with
+`AnalysisException` on the scan stage, dead or not.
 
 The eager factory runs four stages. **Scan** visits every position, dead included, and fills
 `accessProto()` and `payload()`, so both are non-null for a dead call or payload instruction.
@@ -67,7 +67,8 @@ All three walk `value_sources`; a source without a literal adds nothing (empty s
 A non-constant register or a constant of the wrong kind throws `IllegalArgumentException` (an
 integral, `wide` or `reference` kind); an `aget*` on a known null array has the kind — `INT` for
 `aget`, `BOOL`/`BYTE`/`CHAR`/`SHORT` for the typed narrow flavors, a wide constant pair for
-`aget-wide`, `NULL` for `aget-object` — but no literal, so the set is empty.
+`aget-wide`, `NULL` for `aget-object` — but no literal: the integral and wide sets are
+empty, while the `NULL` kind reads back as `{null}`.
 
 ## Value usages
 
@@ -118,8 +119,8 @@ writes a pair (`RegisterLine.copyWide`).
 
 Unchecked: the body is not analysable, not verifiable, or the model contradicts itself. Structural
 failures stay on with verification off (a bad branch target, an unjoinable handler set, a bad register
-index, the odex, legacy, expanded and raw opcode guards) and are always `AnalysisException`; match the type, not
-the message.
+index, the odex, legacy, expanded, raw and experimental-lambda opcode guards) and are always
+`AnalysisException`; match the type, not the message.
 
 **Constructors** — `public AnalysisException()`
 
@@ -146,6 +147,7 @@ every `getUnitCount()`.
 | `public int getLastOffset()` | |
 | `public ProtoId getCallProto()` | class inserted first unless static |
 | `public int getRegisterCount()` | |
+| `public RegisterLine firstLine()` | the entry state, built once with the method: parameters (`<p>[slot]`) and `this`, the rest undefined; `position(0).before()` differs when something jumps to 0 |
 | `public String describe()` | |
 | `public Set<Register> value_sources(Register reg)` | |
 | `public IntSet constant_values(Register reg)` | |
@@ -207,14 +209,15 @@ Invariant: no public constructor; `before()` and `after()` have length `getRegis
 | `public int index()` | |
 | `public int address()` | |
 | `public int nextAddress()` | |
-| `public NavigableSet<Transition> predecessors()` | unmodifiable, Transition order |
-| `public NavigableSet<Transition> successors()` | |
+| `public IndexedSet<Transition> predecessors()` | Transition order, frozen when the analysis finishes |
+| `public IndexedSet<Transition> successors()` | |
 | `public IntSet inputs()` | frozen, opcode-derived |
 | `public IntSet outputs()` | |
 | `public boolean isFirst()` | |
 | `public boolean isStructurallyReachable()` | |
 | `public boolean isBranchTarget()` | one non-fallthrough predecessor, or more than one |
 | `public boolean isRuntimeReachable()` | false on a structurally unreachable position |
+| `public boolean isAlwaysThrowing()` | every execution ends with an exception; the fall-through is not runtime reachable |
 | `public boolean isStrictNop()` | |
 | `public boolean isLossyNop()` | |
 | `public boolean isInsideTryBlock()` | |
@@ -236,14 +239,14 @@ One CFG edge; instances are created by the analyzer.
 | `public boolean isNormal()` | null exception |
 | `public boolean isFallThrough()` | plain sequential execution |
 | `public int compareTo(Transition other)` | fallthrough first, then exception (null first), then address |
-| `public String toString()` | |
+| `public String toString()` | the other end: `0xN`, `*0xN` for a fallthrough edge, `0xN -> <exception>` for a catch edge |
 | `public boolean equals(Object obj)` | |
 | `public int hashCode()` | |
 
 An edge exists for every branch or switch target, for the fallthrough of every continuing instruction
 and for every handler of a try block covering a throwing instruction; a catch-all handler gets
 `Ljava/lang/Throwable;`, and a zero-offset branch is a normal edge, not a fallthrough. Edges go
-through a `TreeSet`, so equal edges appear once.
+through an `IndexedSet`, so equal edges appear once.
 
 ## Example
 

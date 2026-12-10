@@ -2,7 +2,7 @@ Up: [SKILL.md](../SKILL.md)
 
 # Instruction shapes
 
-The eighteen interfaces of `com.v7878.dex.immutable.bytecode.iface` describe which operands an
+The twenty interfaces of `com.v7878.dex.immutable.bytecode.iface` describe which operands an
 instruction has, independently of the class that stores them; use them to read an instruction, a
 concrete carrier to build one. Every interface is sealed, so `instanceof` is exhaustive and nothing
 in the library converts between shapes.
@@ -17,9 +17,11 @@ InstructionI
 ├── OneRegisterInstruction ── TwoRegisterInstruction ── ThreeRegisterInstruction
 │   └── VariableFourRegisterInstruction ── VariableFiveRegisterInstruction
 ├── VariableRegisterInstruction ── RegisterRangeInstruction
+├── LambdaInstruction ── InstructionNv5x
 ├── SingleReferenceInstruction  N0ci N1c N2c Nrc Nv4c Nv5c Raw0c
 │   └── DualReferenceInstruction  Nv5cc Nrcc
-├── RawInstruction<I>         Raw0x Raw0c
+├── VerificationErrorInstruction  N0ci
+├── RawInstruction<I>         Raw0x Raw0c Raw0tt
 └── PayloadInstruction ── SwitchPayloadInstruction, ArrayPayloadInstruction
 ```
 
@@ -136,7 +138,7 @@ Invariant: `23x`, all three `v0..v255`.
 
 `public sealed interface VariableRegisterInstruction extends InstructionI`
 
-Invariant: count 0..4 for `34c` and `execute-inline*`, 0..5 for `35c`/`45cc`, 0..255 for `3rc`/`4rcc`, 0..65535 for `5rc`; `getRegisters()` is a fresh copy.
+Invariant: count 0..4 for `25x`, `34c` and `execute-inline*`, 0..5 for `35c`/`45cc`, 0..255 for `3rc`/`4rcc`, 0..65535 for `5rc`; `getRegisters()` is a fresh copy.
 
 **Methods**
 
@@ -144,6 +146,20 @@ Invariant: count 0..4 for `34c` and `execute-inline*`, 0..5 for `35c`/`45cc`, 0.
 |---|
 | `public abstract int getRegisterCount()` |
 | `public abstract int[] getRegisters()` |
+
+## com.v7878.dex.immutable.bytecode.iface.LambdaInstruction
+
+`public sealed interface LambdaInstruction extends InstructionI permits InstructionNv5x`
+
+Invariant: `25x` only. It contributes the closure pair `vC, vC+1`, which sits outside the
+argument registers; the same class exposes the arguments and their count through
+`VariableFourRegisterInstruction`.
+
+**Methods**
+
+| Signature | Note |
+|---|---|
+| `public abstract int getClosureRegister()` | the closure pair starts here |
 
 ## com.v7878.dex.immutable.bytecode.iface.RegisterRangeInstruction
 
@@ -162,7 +178,7 @@ Invariant: start and start+count are `v0..v65535`; a zero count is legal.
 
 `public sealed interface VariableFourRegisterInstruction extends ThreeRegisterInstruction, VariableRegisterInstruction`
 
-Invariant: `34c`, legacy only; unused registers are stored as `0`.
+Invariant: the four argument registers of `25x`; `34c` (legacy only). Unused registers are stored as `0`.
 
 **Methods**
 
@@ -188,7 +204,7 @@ Invariant: `35c`/`45cc`; the count of an instance call includes the receiver.
 
 `public sealed interface SingleReferenceInstruction extends InstructionI`
 
-Invariant: `STRING`→String, `TYPE`→TypeId, `FIELD`→FieldId, `METHOD`→MethodId, `PROTO`→ProtoId, `CALLSITE`→CallSiteId, `METHOD_HANDLE`→MethodHandleId, `RAW_INDEX`→Integer; `CLASS_DEF` never on an instruction.
+Invariant: `STRING`→String, `TYPE`/`CLASS_DEF`→TypeId, `FIELD`→FieldId, `METHOD`→MethodId, `PROTO`→ProtoId, `CALLSITE`→CallSiteId, `METHOD_HANDLE`→MethodHandleId, `RAW_INDEX`→Integer.
 
 **Methods**
 
@@ -209,6 +225,19 @@ Invariant: `45cc`/`4rcc` only; both references are validated independently.
 |---|
 | `public abstract Object getReference2()` |
 | `public default ReferenceType getReferenceType2()` |
+
+## com.v7878.dex.immutable.bytecode.iface.VerificationErrorInstruction
+
+`public sealed interface VerificationErrorInstruction extends InstructionI permits InstructionN0ci`
+
+Invariant: the only carrier is `InstructionN0ci` (`20bc`/`40sc`); the error is neither a reference nor
+a literal, so that instruction also implements `SingleReferenceInstruction`.
+
+**Methods**
+
+| Signature |
+|---|
+| `public abstract VerificationError getError()` |
 
 ## com.v7878.dex.immutable.bytecode.iface.RawInstruction
 
@@ -245,7 +274,7 @@ Invariant: elements ascend by key, a key cannot repeat, packed keys must be cons
 
 | Signature |
 |---|
-| `public abstract java.util.NavigableSet<SwitchElement> getSwitchElements()` |
+| `public abstract IndexedSet<SwitchElement> getSwitchElements()` |
 
 ## com.v7878.dex.immutable.bytecode.iface.ArrayPayloadInstruction
 

@@ -263,8 +263,7 @@ class PatchCompositionTest {
                 STRING, "name",
                 java.util.List.of(com.v7878.dex.immutable.Annotation.of(
                         AnnotationVisibility.RUNTIME, TypeId.of("Landroidx/annotation/NonNull;"))));
-        java.util.NavigableSet<com.v7878.dex.immutable.Annotation> methodAnn =
-                new java.util.TreeSet<>();
+        var methodAnn = new com.v7878.collections.ArrayIndexedSet<com.v7878.dex.immutable.Annotation>();
         methodAnn.add(com.v7878.dex.immutable.Annotation.of(
                 AnnotationVisibility.RUNTIME,
                 TypeId.of("Ljava/lang/Deprecated;")));

@@ -3,7 +3,8 @@ Up: [SKILL.md](../SKILL.md)
 # DexOffsets
 
 `DexOffsets` holds the `public static final int` constants of the binary layout: header sizes, item
-sizes, alignments, header field offsets, and the `M3` (`dex\n009`) and `M5` (`dex\n013`) variants.
+sizes, alignments, header field offsets, and the `M1` (`dex\n007`), `M3` (`dex\n009`), `M4` (`dex\n012`) and `M5`
+(`dex\n013`) variants.
 All offsets are measured from the start of the dex header and all multi-byte values are
 little-endian; the reader rejects reverse-endian files.
 
@@ -34,6 +35,11 @@ numeric offset alone.
 
 **Fields** — `public static final int`: `M5` (`dex\n013`) - `M5_HEADER_SIZE` (124) `M5_STRING_COUNT_OFFSET` (48) `M5_STRING_START_OFFSET` (52) `M5_TYPE_COUNT_OFFSET` (60) `M5_TYPE_START_OFFSET` (64) `M5_FIELD_COUNT_OFFSET` (68) `M5_FIELD_START_OFFSET` (72) `M5_METHOD_COUNT_OFFSET` (76) `M5_METHOD_START_OFFSET` (80) `M5_CLASS_COUNT_OFFSET` (84) `M5_CLASS_START_OFFSET` (88) `M5_STRING_ID_SIZE` (8) `M5_FIELD_ID_SIZE` (12) `M5_METHOD_ID_SIZE` (12) `M5_CLASS_DEF_SIZE` (36) `M5_STATIC_FIELD_DEF_ALIGNMENT` (8) `M5_INSTANCE_FIELD_DEF_ALIGNMENT` (4)
 
+**Fields** — `public static final int`: `M4` (`dex\n012`) - `M4_HEADER_SIZE` (124) `M4_STRING_COUNT_OFFSET` (48) `M4_STRING_START_OFFSET` (52) `M4_TYPE_COUNT_OFFSET` (60) `M4_TYPE_START_OFFSET` (64) `M4_FIELD_COUNT_OFFSET` (68) `M4_FIELD_START_OFFSET` (72) `M4_METHOD_COUNT_OFFSET` (76) `M4_METHOD_START_OFFSET` (80) `M4_CLASS_COUNT_OFFSET` (84) `M4_CLASS_START_OFFSET` (88) `M4_STRING_ID_SIZE` (8) `M4_FIELD_ID_SIZE` (12) `M4_METHOD_ID_SIZE` (12) `M4_CLASS_DEF_SIZE` (36) `M4_STATIC_FIELD_DEF_ALIGNMENT` (8) `M4_INSTANCE_FIELD_DEF_ALIGNMENT` (4) - every value equal to its `M5` mirror: the header and table layout is shared
+  with dex 013 (the debug state machine is not: its specials start at `0x08`)
+
+**Fields** — `public static final int`: `M1` (`dex\n007`) - `M1_HEADER_SIZE` (92) `M1_STRING_COUNT_OFFSET` (48) `M1_STRING_START_OFFSET` (52) `M1_TYPE_COUNT_OFFSET` (60) `M1_TYPE_START_OFFSET` (64) `M1_FIELD_COUNT_OFFSET` (68) `M1_FIELD_START_OFFSET` (72) `M1_METHOD_COUNT_OFFSET` (76) `M1_METHOD_START_OFFSET` (80) `M1_CLASS_COUNT_OFFSET` (84) `M1_CLASS_START_OFFSET` (88) `M1_STRING_ID_SIZE` (8) `M1_FIELD_ID_SIZE` (12) `M1_METHOD_ID_SIZE` (12) `M1_CLASS_DEF_SIZE` (32)
+
 **Fields** — `public static final int`: `M3` (`dex\n009`) - `M3_HEADER_SIZE` (92) `M3_STRING_COUNT_OFFSET` (48) `M3_STRING_START_OFFSET` (52) `M3_TYPE_COUNT_OFFSET` (60) `M3_TYPE_START_OFFSET` (64) `M3_FIELD_COUNT_OFFSET` (68) `M3_FIELD_START_OFFSET` (72) `M3_METHOD_COUNT_OFFSET` (76) `M3_METHOD_START_OFFSET` (80) `M3_CLASS_COUNT_OFFSET` (84) `M3_CLASS_START_OFFSET` (88) `M3_STRING_ID_SIZE` (8) `M3_FIELD_ID_SIZE` (12) `M3_METHOD_ID_SIZE` (12) `M3_CLASS_DEF_SIZE` (32) `M3_STATIC_FIELD_DEF_ALIGNMENT` (8) `M3_INSTANCE_FIELD_DEF_ALIGNMENT` (4)
 
 **Methods**
@@ -42,7 +48,8 @@ numeric offset alone.
 |---|---|
 | `public static int headerSize(DexVersion version)` | `null` fails on the `switch` |
 
-`headerSize` maps DEX009 to `M3_HEADER_SIZE` (92), DEX013 to `M5_HEADER_SIZE` (124), CDEX001 to
+`headerSize` maps DEX007 to `M1_HEADER_SIZE` (92), DEX009 to `M3_HEADER_SIZE` (92), DEX013 to
+`M5_HEADER_SIZE` (124), DEX012 to `M4_HEADER_SIZE` (124), CDEX001 to
 `COMPACT_HEADER_SIZE` (136), DEX041 to `DEXCONTAINER_HEADER_SIZE` (120) and every other version to
 `BASE_HEADER_SIZE` (112).
 

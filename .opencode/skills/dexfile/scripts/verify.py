@@ -38,6 +38,35 @@ def javap_class(fqn):
             return cand, p.stdout
     return None, None
 
+HEADER_SUPER = re.compile(r'(?:extends|implements)\s+([\w.$]+)')
+
+def javap_chain(fqn, seen=None):
+    """Declared members of a type plus its supertypes/interfaces.
+
+    The model's concrete collections inherit default methods (IndexedMap.isEmpty)
+    and declare Object methods on a package-private base, so a declared-only
+    check reports false mismatches. Walk the javap header's extends/implements.
+    """
+    if seen is None:
+        seen = set()
+    cand, out = javap_class(fqn)
+    if out is None:
+        return None
+    if cand in seen:
+        return set()
+    seen.add(cand)
+    members = parse_javap(out)
+    header = out.split('{', 1)[0]
+    header = re.sub(r'<[^<>]*>', '', header)
+    for base in HEADER_SUPER.findall(header):
+        base = base.strip().rstrip(',')
+        if base == 'java.lang.Object':
+            continue
+        sub = javap_chain(base, seen)
+        if sub:
+            members |= sub
+    return members
+
 def strip_tok(t):
     return re.split(r'[.$]', t)[-1] if ('.' in t or '$' in t) else t
 
@@ -108,12 +137,11 @@ docs = parse_docs()
 rep = {"types_doc": len(docs), "sigs_doc": sum(len(v) for v in docs.values()),
        "ok": 0, "mismatches": [], "missing_types": [], "checked_types": 0}
 for fqn, sigs in sorted(docs.items()):
-    _, out = javap_class(fqn)
-    if out is None:
+    real = javap_chain(fqn)
+    if real is None:
         rep["missing_types"].append(fqn)
         continue
     rep["checked_types"] += 1
-    real = parse_javap(out)
     for fname, sig in sigs:
         s = simplify(tokenize(sig))
         if s in real:

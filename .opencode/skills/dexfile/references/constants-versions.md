@@ -13,9 +13,9 @@ tag), `MethodHandleType` (method-handle code), `ReferenceType` (operand kind) an
 Invariant: the window is inclusive on both ends, and `forApi` walks declaration order (newest
 first), not version order; compare magics only through `forMagic` or `getMagicArray`.
 
-**Fields** — `public static final DexVersion`: `DEX041` `DEX040` `DEX039` `DEX038` `DEX037` `DEX036` `DEX035` `DEX013` `DEX009` `CDEX001`
+**Fields** — `public static final DexVersion`: `DEX041` `DEX040` `DEX039` `DEX038` `DEX037` `DEX036` `DEX035` `DEX013` `DEX012` `DEX009` `DEX007` `CDEX001`
 
-Magic: `dex\n<version>\0` for the nine `DEX*` versions, `cdex001\0` for `CDEX001`.
+Magic: `dex\n<version>\0` for the eleven `DEX*` versions, `cdex001\0` for `CDEX001`.
 
 | Version | Min API | Max API | Note |
 |---|---|---|---|
@@ -26,13 +26,16 @@ Magic: `dex\n<version>\0` for the nine `DEX*` versions, `cdex001\0` for `CDEX001
 | DEX037 | 24 | Integer.MAX_VALUE | |
 | DEX036 | 14 | 20 | never completed, non-standard |
 | DEX035 | 1 | Integer.MAX_VALUE | |
-| DEX013 | 0 | 0 | M5 sentinel, read-only |
-| DEX009 | -1 | -1 | M3 sentinel, read-only |
+| DEX013 | 0 | 0 | M5 sentinel |
+| DEX012 | -1 | -1 | M4 sentinel |
+| DEX009 | -3 | -2 | M2 and M3 |
+| DEX007 | -4 | -4 | M1 sentinel |
 | CDEX001 | 28 | 35 | compact, non-standard |
 
 `DEX036` added the `/jumbo` instructions while the rest stayed at 035, API 16 removed the
 difference and API 21 declared it non-existent; the library reads and writes it but keeps it out of
-`forApi`. `DEX013` pins both ends to `API_M5` (0) and `DEX009` to `API_M3` (-1).
+`forApi`. The milestone windows are disjoint and pinned to the `API_M*` sentinels of the table,
+so declaration order alone settles `forApi`.
 
 **Methods**
 
@@ -48,6 +51,7 @@ difference and API 21 declared it non-existent; the library reads and writes it 
 | `public int getMaxApi()` | |
 | `public void checkApi(int api)` | throws outside the window |
 | `public boolean isStandard()` | |
+| `public boolean isMilestone()` | DEX007, DEX009, DEX012, DEX013 |
 | `public static DexVersion forApi(int api)` | |
 | `public static DexVersion forMagic(long magic)` | |
 
@@ -57,16 +61,17 @@ when the target API is below the version's minimum or above its maximum; it is a
 `DEX035` accepts API 35 just as `DEX041` does, and both reader and writer call it before touching
 bytes.
 
-`forApi` returns the first standard constant with `getMinApi() <= api`: `-1` → `DEX009`, `0` →
-`DEX013`, 1-23 → `DEX035`, 24-25 → `DEX037`, 26-27 → `DEX038`, 28-29 → `DEX039`, 30-34 →
-`DEX040`, 35 and above → `DEX041`. Below -1 it throws `IllegalArgumentException` (no version for that
-API); above 37 it still returns `DEX041`, because the option
-layer owns the cap. `forApi(15)` is `DEX035`, never `DEX036`.
+`forApi` returns the first standard constant with `getMinApi() <= api`: `-4` → `DEX007`,
+`-3` and `-2` → `DEX009`, `-1` → `DEX012`, `0` → `DEX013`, 1-23 → `DEX035`, 24-25 → `DEX037`,
+26-27 → `DEX038`, 28-29 → `DEX039`, 30-34 → `DEX040`, 35 and above → `DEX041`. Below -4 it throws
+`IllegalArgumentException` (no version for that API); above 37 it still returns `DEX041`, because
+the option layer owns the cap. `forApi(15)` is `DEX035`, never `DEX036`.
 
 The properties are independent: compact (CDEX001, header 136 instead of 112, separate debug-info
-offset table), container (DEX041, several components, see `DexIO.writeDexContainer`), legacy
-(DEX009, DEX013, read-only - writing raises `DexIO.InvalidDexFile`). Writing one `Dex` as `DEX041`
-gives a one-component container, not a plain file.
+offset table), container (DEX041, several components, see `DexIO.writeDexContainer`), milestone
+(DEX007, DEX009, DEX012, DEX013, `isMilestone()` - the four a `DexIO.write` routes through the
+legacy writer). Writing one `Dex` as `DEX041` gives a one-component container, not a
+plain file.
 
 ## com.v7878.dex.ValueType
 
@@ -141,10 +146,10 @@ the expected member class (`NullPointerException` only for `null`).
 | `public static int compare(MethodHandleType left, MethodHandleType right)` | by code |
 | `public String toString()` | the DEX name |
 
-This is the only enum in the package where declaration order equals code order
-(`values()[i].value() == i`). `of(String)` takes DEX names (`static-put`, `invoke-instance`),
-`valueOf` takes Java names; both `of` overloads throw `IllegalArgumentException` for an unknown
-type, and `of(String)` throws `NullPointerException` for `null`.
+Declaration order equals code order (`values()[i].value() == i`). `of(String)` takes DEX names
+(`static-put`, `invoke-instance`), `valueOf` takes Java names; both `of` overloads throw
+`IllegalArgumentException` for an unknown type, and `of(String)` throws `NullPointerException`
+for `null`.
 
 ## Method handle kinds and reference kinds
 
@@ -188,8 +193,7 @@ section, so never persist `ordinal()`; `validate` is a checked cast, not a predi
 `validate` calls `Objects.requireNonNull(value)` and casts per branch: a `null` value or a `null`
 type throws `NullPointerException`, a value of the wrong class throws `ClassCastException`, and the
 result is the same instance. `describe` validates first and formats `STRING` in double quotes,
-`CLASS_DEF` with a `def@` prefix, `RAW_INDEX` as `@` plus the integer, and every other kind with
-`toString()`.
+`CLASS_DEF` and `RAW_INDEX` with an `@` prefix, and every other kind with `toString()`.
 
 ## com.v7878.dex.VerificationError
 

@@ -22,19 +22,20 @@ are in `tests/AndroidLegacy-main/dex/`:
 The `img/` and `sdk/` directories (ROM dumps and old SDK zips, ~550 MB total) are the
 source material these dexes came from. dexfile-cli does not read them; leave them alone.
 
-## Verified facts (re-checked 2026-12-05 on the 0.5.0 build from pass2-fixes: the four info counts, the convert rows and the scan odex counts all re-run)
+## Verified facts (re-checked 2026-12-09 on the 0.6.0 build, vendored dev 5f12c35: the four info counts and the convert rows re-run)
 
 From `info` on the four files:
 
 ```
-dex009 flat:  version DEX009  target_api -1  detected flat       classes 2412  methods 23181  fields 13981  strings 40906  types 2817  map_items 0
+dex009 flat:  version DEX009  target_api -2  detected flat       classes 2412  methods 23181  fields 13981  strings 40906  types 2817  map_items 0
 dex013 flat:  version DEX013  target_api  0  detected flat       classes 2910  methods 27883  fields 17080  strings 46553  types 3386  map_items 0
-dey006 odex:  version DEX009  target_api -1  detected wrapped@28  classes 2412  (same ids as the flat dex009)
+dey006 odex:  version DEX009  target_api -2  detected wrapped@28  classes 2412  (same ids as the flat dex009)
 dey013 odex:  version DEX013  target_api  0  detected wrapped@28  classes 2910  (same ids as the flat dex013)
 ```
 
-`target_api -1` / `0` are the pre-release milestone eras, not errors: the read ladder
-pins 009/013 to exactly their own api (`apiLadder` in `Commands.java`) rather than climbing to 34.
+`target_api -2` / `0` are the pre-release milestone eras, not errors: the read ladder
+tries the version's API window (`-3..-2` for DEX009, `0` for DEX013) and pins the
+first interpretation that reads, rather than climbing to 34.
 
 From `convert`:
 
@@ -74,7 +75,9 @@ bytes are separated by dex version, not options.
    for hierarchy links that leave the dex. That is by design.
 5. Written odex opcodes are verbatim: analysis tools may not resolve quickened
    references. For code-level odex testing also see the
-   [boot-framework skill](../boot-framework/SKILL.md).
+   [boot-framework skill](../boot-framework/SKILL.md); for the pre-release milestone
+   cores (dex007/012 and M2/M4) see the
+   [milestone-dex skill](../milestone-dex/SKILL.md).
 
 ## Pair with
 

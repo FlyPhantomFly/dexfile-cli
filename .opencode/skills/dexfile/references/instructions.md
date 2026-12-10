@@ -3,8 +3,9 @@ Up: [SKILL.md](../SKILL.md)
 # Instructions and payloads
 
 The carrier is chosen by the format of the opcode, never by the mnemonic. Every carrier is immutable,
-has a private constructor and one `of(...)` factory taking the `Opcode` first; the format is checked
-first, a wrong reference type throws `ClassCastException`, a `null` `NullPointerException`. `getUnitCount()` is the format width (addresses are its running sum);
+has a private constructor and one `of(...)` factory taking the `Opcode` first (`ArrayPayload`
+fixes it); the format is checked first, a wrong reference type throws `ClassCastException`, a `null`
+`NullPointerException`. `getUnitCount()` is the format width (addresses are its running sum);
 `hashCode`/`equals` cover the opcode and all operands; `toString` is not parser input.
 
 | Carrier | Formats |
@@ -23,6 +24,7 @@ first, a wrong reference type throws `ClassCastException`, a `null` `NullPointer
 | InstructionN2c | 22c, 52c |
 | InstructionN2t | 22t |
 | InstructionN3x | 23x |
+| InstructionNv5x | 25x |
 | InstructionNv4c | 34c |
 | InstructionNv5c | 35c |
 | InstructionNrc | 3rc, 5rc |
@@ -30,14 +32,21 @@ first, a wrong reference type throws `ClassCastException`, a `null` `NullPointer
 | InstructionNrcc | 4rcc |
 | InstructionRaw0x | FormatRaw10x, FormatWrapper20x |
 | InstructionRaw0c | FormatRaw10c, FormatRaw20c, FormatWrapper40ci |
+| InstructionRaw0tt | FormatRaw10tt, FormatRaw20tt, FormatWrapper50tt |
 | ArrayPayload | ArrayPayload |
 | SwitchPayload | PackedSwitchPayload, SparseSwitchPayload, MPackedSwitchPayload, MSparseSwitchPayload |
+
+The `Raw*` carriers exist for writing meta-instructions from pieces: a raw spelling serializes bare
+operand units that a reader decodes as ordinary code, so only the wrapper spellings - a real opcode
+in front of the same operands - survive a byte round trip, and a read model carries wrappers only.
+`wrapper()`/`raw()` convert between the spellings, as does `WriteOptions.RawFix` at write time
+(io-options.md).
 
 ## com.v7878.dex.immutable.bytecode.Instruction
 
 `public abstract sealed class Instruction implements InstructionI`
 
-Invariant: sealed - the 23 subclasses below (21 carriers and 2 payload classes); `getOpcode()` is
+Invariant: sealed - the 25 subclasses below (23 carriers and 2 payload classes); `getOpcode()` is
 final; `equals` is per subclass.
 
 **Constructors** — `public Instruction(Opcode opcode)`
@@ -79,7 +88,7 @@ Invariant: `10x` has no operands, so objects with the same opcode are equal.
 
 ## com.v7878.dex.immutable.bytecode.InstructionN0ci
 
-`public final class InstructionN0ci extends Instruction implements SingleReferenceInstruction`
+`public final class InstructionN0ci extends Instruction implements SingleReferenceInstruction, VerificationErrorInstruction`
 
 Invariant: both verification-failure formats in one carrier - `20bc` (2 units) and `40sc` (4,
 `throw-verification-error/jumbo`); the reference kind is stored per instruction (`TYPE`,
@@ -145,7 +154,7 @@ Invariant: `v0..v255`, register is the low half of the pair; `21lh` low 48 bits 
 
 `public final class InstructionN1p extends Instruction implements OneRegisterInstruction, IndexInstruction, LiteralInstruction, WideLiteralInstruction`
 
-Invariant: `11p` only (dex009/013, not odex); `v0..v15`, index 0..15; `equals` compares the index, not the literal.
+Invariant: `11p` only (the milestone versions, not odex); `v0..v15`, index 0..15; `equals` compares the index, not the literal.
 
 **Methods**
 
@@ -266,6 +275,28 @@ Invariant: `23x`, all three `v0..v255`; a wide operand is a pair from the report
 | `public int getRegister3()` |
 | `public int hashCode()` `public boolean equals(Object obj)` `public String toString()` |
 
+## com.v7878.dex.immutable.bytecode.InstructionNv5x
+
+`public final class InstructionNv5x extends Instruction implements LambdaInstruction, VariableFourRegisterInstruction`
+
+Invariant: `25x` only (`invoke-lambda`); the closure register and up to four argument registers,
+all `v0..v15`; the count covers the arguments only - the closure occupies the pair `vC, vC+1`
+outside it; unused slots are `0`; `toString` prints `name vC, {vD, …}` with the counted registers
+only.
+
+**Methods**
+
+| Signature |
+|---|
+| `public static InstructionNv5x of(Opcode opcode, int closure_register, int argument_count, int argument1, int argument2, int argument3, int argument4)` |
+| `public int getClosureRegister()` |
+| `public int getRegisterCount()` |
+| `public int getRegister1()` |
+| `public int getRegister2()` |
+| `public int getRegister3()` |
+| `public int getRegister4()` |
+| `public int hashCode()` `public boolean equals(Object obj)` `public String toString()` |
+
 ## com.v7878.dex.immutable.bytecode.InstructionNrc
 
 `public final class InstructionNrc extends Instruction implements RegisterRangeInstruction, SingleReferenceInstruction`
@@ -303,7 +334,7 @@ Invariant: `4rcc`, count 0..255, same range rule and the same inclusive `toStrin
 
 `public final class InstructionNv4c extends Instruction implements VariableFourRegisterInstruction, SingleReferenceInstruction`
 
-Invariant: `34c` only (dex009/013), count 0..4, each `v0..v15`; unused slots are `0`, ignored by `equals`.
+Invariant: `34c` only (the milestone versions), count 0..4, each `v0..v15`; unused slots are `0`, ignored by `equals`.
 
 **Methods**
 
@@ -393,6 +424,25 @@ Invariant: `FormatRaw10c`/`FormatRaw20c`/`FormatWrapper40ci`; the reference kind
 | `public InstructionRaw0c wrapper()` |
 | `public InstructionRaw0c raw()` |
 
+## com.v7878.dex.immutable.bytecode.InstructionRaw0tt
+
+`public final class InstructionRaw0tt extends Instruction implements RawInstruction<InstructionRaw0tt>`
+
+Invariant: both operands are code-unit offsets from the instruction start; `FormatRaw10tt`
+serializes their s16 difference, `FormatRaw20tt` their s32 difference, `FormatWrapper50tt` both
+offsets verbatim in 5 units.
+
+**Methods**
+
+| Signature |
+|---|
+| `public static InstructionRaw0tt of(Opcode opcode, int dst_offset, int src_offset)` |
+| `public int getDstOffset()` |
+| `public int getSrcOffset()` |
+| `public int hashCode()` `public boolean equals(Object obj)` `public String toString()` |
+| `public InstructionRaw0tt wrapper()` |
+| `public InstructionRaw0tt raw()` |
+
 ## com.v7878.dex.immutable.bytecode.ArrayPayload
 
 `public final class ArrayPayload extends Instruction implements ArrayPayloadInstruction`
@@ -420,9 +470,9 @@ Invariant: four payload opcodes only; packed keys must be consecutive; a duplica
 
 | Signature |
 |---|
-| `public static SwitchPayload raw(Opcode opcode, java.util.NavigableSet<SwitchElement> elements)` |
+| `public static SwitchPayload raw(Opcode opcode, IndexedSet<SwitchElement> elements)` |
 | `public static SwitchPayload of(Opcode opcode, Iterable<SwitchElement> elements)` |
-| `public java.util.NavigableSet<SwitchElement> getSwitchElements()` |
+| `public IndexedSet<SwitchElement> getSwitchElements()` |
 | `public int getUnitCount()` |
 | `public int hashCode()` `public boolean equals(Object obj)` `public String toString()` |
 

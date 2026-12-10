@@ -13,7 +13,7 @@ repo-root-relative; run the commands from the repo root. The magic scan finds a 
 payload at offset `0x30` (`detected: wrapped@30`), so this is an older vdex that still
 embeds its dex — unlike current ART v27+ containers, which hold no dex at all.
 
-## Verified facts (re-checked 2026-12-05 on the 0.5.0 build from pass2-fixes: the section's info/deep-read/convert numbers all re-run)
+## Verified facts (re-checked 2026-12-09 on the 0.6.0 build, vendored dev 5f12c35: the info, deep-read and convert numbers re-run)
 
 `info` (shallow) reports:
 

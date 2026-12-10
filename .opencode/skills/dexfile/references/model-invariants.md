@@ -8,15 +8,16 @@ questions: is my collection copied, and is this validated?
 | Family | Copies | Validates | Use when |
 |---|---|---|---|
 | `of(...)` | yes, into unmodifiable collections | yes | the default |
-| `@Internal raw(...)` | no, except `ClassDef` interfaces | scalars, flag combinations and element kinds (`void` parameters, reference-only class types); sets trusted; `FieldDef.raw` also enforces the initial-value shorty check | the collections are already sorted, duplicate-free and never mutated |
+| `@Internal raw(...)` | no, except `ClassDef` interfaces | scalars, flag combinations and element kinds (`void` parameters, reference-only class types); sets trusted; `FieldDef.raw` also enforces the initial-value shorty check | the collections are already sorted and duplicate-free; the sets are frozen on adoption |
 | `@Internal unchecked(...)` (`MethodDef` only) | no | only `null` arguments and `void` parameters | building a lookup probe |
 
 **A `null` collection argument means an empty collection**, uniformly: every non-`raw` factory,
 builder method and `CodeBuilder` payload emitter, `Iterable`/`List` and varargs array alike
 (`Dex.of((ClassDef[]) null)`, `setInterfaces(null)`, `Parameter.listOf((TypeId[]) null)`). The
-exceptions are the `@Internal raw(...)` factories and `CodeBuilder.fill_array_data_raw`: they still
-throw `NullPointerException` and never inspect the contents. A `null` *element* is not affected by
-this rule: the member factories still throw `NullPointerException` for it. An empty collection is
+exceptions are the `@Internal raw(...)` factories, `CodeBuilder.fill_array_data_raw` and the
+`switch_`/`switch_payload` tables: they still throw `NullPointerException` and never inspect the
+contents. A `null` *element* is not affected by this rule: the member factories still throw
+`NullPointerException` for it. An empty collection is
 not `EncodedNull`: an annotation element gets `EncodedArray.EMPTY` (values-annotations.md), while
 `EncodedValue.ofValue(null)` still returns `EncodedNull`.
 
@@ -24,12 +25,13 @@ not `EncodedNull`: an annotation element gets `EncodedArray.EMPTY` (values-annot
 
 - `of(...)` adds elements one by one, so a second element with the same `compareTo` key - a duplicate
   method or field signature, annotation type or try-block range - throws `IllegalArgumentException`.
-  Nothing is dropped silently, not even inside a `NavigableSet` whose custom comparator hides a pair.
+  Nothing is dropped silently.
 - `ClassBuilder`/`FieldBuilder`/`MethodBuilder` never throw for a duplicate: `set*` clears and then
   adds (the first of a colliding pair wins), `with*` removes the existing key and adds the new one
   (the last wins), `without*` removes.
-- `raw(...)`/`unchecked(...)` store the collection as it is: whatever the `TreeSet` holds is what
-  the model holds. `ClassDef.raw` is the exception for its `interfaces` argument: that list is
+- `raw(...)`/`unchecked(...)` adopt the collection as it is and freeze it: whatever the set holds
+  is what the model holds, and the caller's own reference refuses later mutations. `ClassDef.raw`
+  is the exception for its `interfaces` argument: that list is
   always rebuilt, de-duplicated with first-seen order kept, and made unmodifiable; only its
   `fields`, `methods` and `annotations` sets are adopted. It requires non-null `type`, `interfaces`,
   `fields`, `methods` and `annotations` (`NullPointerException`); `superclass` and `source_file` may
@@ -51,20 +53,21 @@ not `EncodedNull`: an annotation element gets `EncodedArray.EMPTY` (values-annot
 1. Two `MethodDef`s with the same signature and direct-ness but different bodies compare equal and
    are not `equals`; the same holds for a field with another initial value and for two annotations of
    one type with different visibility or elements.
-2. A `NavigableSet` is keyed by `compareTo`, so it cannot hold both: `TreeSet.add` of the second
+2. An `IndexedSet` is keyed by `compareTo`, so it cannot hold both: `add` of the second
    returns `false` and keeps the first. `of` rejects the pair instead, `with*` replaces.
 3. `ClassDef.equals` compares the method bodies, field initial values and annotation contents, so it
    is a usable change detector, and equal objects always have equal hashes.
-4. Set fields are compared element by element through `equals`, never with `Set.equals`/`contains`
-   (which fall back to `compareTo`), and hashed in iteration order; natural order keeps the hash
-   consistent with the content.
+4. Collection fields are compared through the containers' content equality - pairwise `equals`
+   over the index-aligned order, the same rule for every implementation and view - and hashed with
+   the seeded 31-combination over the same order, so an order-equal pair with different content is
+   neither equal nor hash-equal.
 
-## Custom comparators are rejected
+## Natural ordering only
 
-`of` and the builders only create natural-order sets. A set with a custom `Comparator` can enter the
-model solely through `raw(...)`/`unchecked(...)`, and then `equals`/`hashCode` throw
-`IllegalArgumentException`: the model requires natural ordering, not two orders that cannot be
-compared. Never pass one: the lookup helpers and the writer assume the library's order.
+The model's sets are `IndexedSet`s: the element type is bounded by `Comparable` and neither a
+factory nor a container takes a `Comparator`, so natural ordering holds by construction and a
+custom comparator cannot reach a factory; the unary searches' `ToIntFunction` must agree with that
+natural order (collections.md). The lookup helpers and the writer rely on that order.
 
 ## Debug `toString`
 
@@ -117,19 +120,22 @@ printer. Flags inside these strings come from the `AccessFlag` `formatAccessFlag
 | member kind vs handle kind | `MethodHandleId` | `IllegalArgumentException` naming the required class (`NullPointerException` for a `null` kind or member) |
 | malformed method-handle descriptor | `MethodHandleId` | `IllegalArgumentException` (not a handle descriptor, or an unknown handle type) |
 
-## Aliasing: `raw` does not copy
+## Aliasing: `raw` adopts and freezes
 
-`of` returns unmodifiable `List`s and `NavigableSet` wrappers over immutable elements, so an object
-built with `of` never changes. `raw` stores your sets and never re-checks them: adding a `FieldDef`
-to a set you handed to `ClassDef.raw` changes the class, including its live `getStaticFields()`
-view, and a `TreeSet<TryBlock>` handed to `MethodImplementation.raw` may receive an overlapping
-block afterwards. The `ClassDef.raw` interface list is the exception - it is copied into a new
+`of` returns unmodifiable `List`s and frozen `IndexedSet`s over immutable elements, so an object
+built with `of` never changes. Unmodifiable is not the same as a snapshot: the `IndexedMap` views
+`keySet`, `entrySet` and `values` are live over their parent, so a mutable parent's changes appear
+in them at once (collections.md), while every collection the model factories return or adopt is
+frozen or unmodifiable and never changes. `raw` adopts your set as the model's storage and freezes
+it in the same call: the content reaches the model without a copy, and the reference you kept starts
+throwing `UnsupportedOperationException` on mutation - the contract is enforced, not trusted.
+The `ClassDef.raw` interface list is the exception - it is copied into a new
 unmodifiable, de-duplicated list, so later changes to the caller's list do not reach the class.
 
 | Rule | Why |
 |---|---|
-| after `of`, keep the result and drop the input | the input is copied |
-| after `raw`, treat the object *and* its sets as frozen, and never hand one set to two owners | there is no copy of the sets; a later mutation is visible in both (`ClassDef` interfaces are copied) |
+| after `of`, keep the result and drop the input | the result is immutable and self-contained; treat the input as consumed |
+| after `raw`, drop your reference or treat it as frozen | the model stores the set itself, sealed; your reference refuses mutation (`ClassDef` interfaces are copied) |
 
 `unchecked` also skips the `ACC_CONSTRUCTOR` normalisation: `MethodDef.unchecked("<init>", …)`
 gives `isConstructor() == false`, `raw` adds the flag.
@@ -145,7 +151,7 @@ MethodDef newBody = MethodDef.of("m", TypeId.V, List.of(), 0x9, 0,
 
 System.out.println(oldBody.compareTo(newBody));   // 0, same dex slot
 System.out.println(oldBody.equals(newBody));      // false, bodies differ
-TreeSet<MethodDef> set = new TreeSet<>();
+ArrayIndexedSet<MethodDef> set = new ArrayIndexedSet<>();
 set.add(oldBody);
 System.out.println(set.add(newBody));             // false, keeps oldBody
 ```

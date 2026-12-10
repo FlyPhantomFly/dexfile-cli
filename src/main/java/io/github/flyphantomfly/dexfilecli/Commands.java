@@ -96,8 +96,14 @@ final class Commands {
         }
         int min = version.getMinApi();
         if (min < 1) {
-            // pre-release milestones (dex009 = M3, dex013 = M5) accept exactly their own api
-            return new int[]{min};
+            // pre-release milestones have a small api window (dex009 is M2-M3);
+            // try the newest end first, then the older ones
+            int max = version.getMaxApi();
+            int[] out = new int[max - min + 1];
+            for (int i = 0; i < out.length; i++) {
+                out[i] = max - i;
+            }
+            return out;
         }
         if (min >= 34) {
             return new int[]{min};
@@ -278,6 +284,11 @@ final class Commands {
         } else {
             art = api > 20;
         }
+        // milestone targets have a narrow api window; --api/--era must land inside it
+        if (target.isMilestone() && (api < target.getMinApi() || api > target.getMaxApi())) {
+            throw new UsageException("cannot write " + target.name() + ": milestone targets require api "
+                    + target.getMinApi() + ".." + target.getMaxApi() + " (got " + api + ")");
+        }
         // found while probing the merge guard (C4): --era dalvik clamps the api
         // to 20, which cdex (minApi 28) and DEX041+ containers (minApi 35)
         // reject with a raw IllegalArgumentException — surface it as usage.
@@ -335,7 +346,7 @@ final class Commands {
      * converts them to the modern set so a standard write works.
      */
     private static Dex toModernIfNeeded(DexVersion version, Dex dex) {
-        if (version != DexVersion.DEX009 && version != DexVersion.DEX013) {
+        if (!version.isMilestone()) {
             return dex;
         }
         return new LegacyRewriter().rewriteDex(dex);
@@ -356,7 +367,7 @@ final class Commands {
     private static void buildAmbiguity(DexVersion version) {
         AMBIGUOUS_BYTES.computeIfAbsent(version, v -> {
             Map<Integer, Set<String>> union = new TreeMap<>();
-            for (int api = 1; api <= 36; api++) {
+            for (int api = v.getMinApi(); api <= Math.min(v.getMaxApi(), 37); api++) {
                 for (boolean art : new boolean[]{false, true}) {
                     for (boolean expanded : new boolean[]{false, true}) {
                         for (boolean lambda : new boolean[]{false, api >= 24 && api <= 25}) {
@@ -1069,12 +1080,11 @@ final class Commands {
 
     // ── convert ──
 
-    /** The versions `convert --to` advertises (F-21): the DexVersion enum
-     * also carries the pre-release 009/013, whose read path exists but has
-     * NO writer — accepting them used to leak a raw
-     * IllegalArgumentException ("Unsupported dex version: DEX009") as
-     * kind=unexpected. */
+    /** The versions `convert --to` advertises. The dev writer supports the four
+     * milestones as same-version round-trips; the modern versions and cdex are
+     * cross-version targets. */
     private static final Set<DexVersion> CONVERT_TARGETS = Set.of(
+            DexVersion.DEX007, DexVersion.DEX009, DexVersion.DEX012, DexVersion.DEX013,
             DexVersion.DEX035, DexVersion.DEX036, DexVersion.DEX037, DexVersion.DEX038,
             DexVersion.DEX039, DexVersion.DEX040, DexVersion.DEX041, DexVersion.CDEX001);
 
@@ -1091,7 +1101,7 @@ final class Commands {
         }
         if (v == null) {
             throw new UsageException("unknown or unsupported --to version '" + s
-                    + "' (supported: 035, 036, 037, 038, 039, 040, 041, cdex001)");
+                    + "' (supported: 007, 009, 012, 013, 035, 036, 037, 038, 039, 040, 041, cdex001)");
         }
         return v;
     }
@@ -1110,8 +1120,12 @@ final class Commands {
         DexVersion target = parseVersion(toVersion);
         List<Object> converted = new ArrayList<>();
         DexVersion atZero = versionAt(data, 0);
-        WriteOpts wo = writeOptionsEx(target, apiOverride, era);
         if (atZero != null && atZero.isDexContainer()) {
+            if (target.isMilestone()) {
+                throw new UsageException("milestone target " + target.name()
+                        + " cannot be written from a dex container — extract or convert to a flat version first");
+            }
+            WriteOpts wo = writeOptionsEx(target, apiOverride, era);
             Dex[] parts = DexIO.readDexContainer(readOptions(atZero, apiOverride, era), data, 0);
             int readApi = apiOverride != null ? apiOverride : atZero.getMinApi();
             List<OdexScan> scans = new ArrayList<>();
@@ -1138,10 +1152,24 @@ final class Commands {
             }
         } else {
             ReadResult rr = readAny(data, apiOverride, era, true);
+            Dex outDex;
+            WriteOpts wo;
+            if (target.isMilestone()) {
+                if (rr.version != target) {
+                    throw new UsageException("milestone target " + target.name()
+                            + " supports only a same-version round-trip (input is " + rr.version.name()
+                            + "); convert to 035+ for a cross-version rewrite");
+                }
+                outDex = rr.dex; // no LegacyRewriter: the target is the input's own format
+                wo = writeOptionsEx(target, apiOverride != null ? apiOverride : rr.api, era);
+            } else {
+                outDex = toModernIfNeeded(rr.version, rr.dex);
+                wo = writeOptionsEx(target, apiOverride, era);
+            }
             String path = outPath != null ? outPath : defaultOut(input, "." + shortVer(target) + ".dex");
             OdexScan scan = scanModel(rr.dex, rr.version, rr.api, era);
             boolean overridden = guardAmbiguousWrite(scan, wo, allowAmbiguous, "convert");
-            writeDex(path, wo.opts(), toModernIfNeeded(rr.version, rr.dex), rr.version,
+            writeDex(path, wo.opts(), outDex, rr.version,
                     scan.ambiguousOps(), scan.ambiguousBytes(), "convert");
             Map<String, Object> entry = Json.obj("path", path, "from", rr.version.name(), "to", target.name(),
                     "classes", rr.cache.getClasses().size(), "detected", rr.detected);

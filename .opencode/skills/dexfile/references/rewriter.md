@@ -4,7 +4,7 @@ Up: [SKILL.md](../SKILL.md)
 
 `DexRewriter` is the traversal engine of the immutable model: for every node it calls one hook,
 takes the returned object and puts it into a rebuilt parent. The base class implements the recursion,
-so a subclass supplies only the transformation. `LegacyRewriter` converts dex009 and dex013 bodies.
+so a subclass supplies only the transformation. `LegacyRewriter` converts milestone bodies.
 
 ## com.v7878.dex.rewriter.DexRewriter
 
@@ -103,18 +103,18 @@ no visibility. Primitive, STRING and NULL values return the same instance.
 
 Every `Dex`, `ClassDef`, `FieldDef`, `MethodDef`, `MethodImplementation`, `Parameter`, `Annotation`,
 `AnnotationElement`, `TryBlock` and `ExceptionHandler` comes back as a new instance from its raw
-factory; every `List` is a new unmodifiable list in the same order and every `NavigableSet` a new
-unmodifiable sorted set re-derived from `compareTo`; ids are whatever the hook returned; instructions,
+factory; every `List` is a new unmodifiable list in the same order and every set a new frozen
+`IndexedSet` re-derived from `compareTo`; ids are whatever the hook returned; instructions,
 values and debug items are new only for a rewritten kind.
 
 `rewriteDex` always rebuilds, so a no-op pass returns an `equals` `Dex` that is not `==` the input;
 use `equals`, or return the argument from `rewriteClassDef` to skip a class. Sets can shrink: two
 methods that become equal on directness, name, return type and parameters collapse, two annotations
 of one type collapse (the type is the whole key), two try blocks with the same start and length
-collapse - silently, where a model factory would throw `IllegalArgumentException`. The interface list
-is not deduplicated, superclass rules are re-checked (so mapping `Ljava/lang/Object;` fails every
-class), and `MethodImplementation.raw` re-checks registers and try ranges. The base is stateless and
-thread-safe; a subclass that counts or caches is not.
+collapse - silently, where a model factory would throw `IllegalArgumentException`. Superclass rules
+are re-checked (so mapping `Ljava/lang/Object;` fails every class), and `MethodImplementation.raw`
+re-checks registers and try ranges. The base is stateless and thread-safe; a subclass that counts or
+caches is not.
 
 ## com.v7878.dex.rewriter.LegacyRewriter
 
@@ -132,8 +132,10 @@ equivalent but not byte-identical.
 |---|---|
 | `public MethodImplementation rewriteMethodImplementation(MethodImplementation value)` | rebuilds the body with CodeBuilder |
 
-`DexIO.read` accepts a `dex\n009`/`dex\n013` graph (API -1 or 0 and the Dalvik flag),
-`LegacyRewriter` converts the bodies, and the result can be written at a modern version. Conversion
+`DexIO.read` accepts a milestone graph (io-options.md for the API window), and `DexIO.write`
+writes every legacy graph back at its own version,
+so `LegacyRewriter` is needed only when the target is a modern version: it converts the bodies,
+and the result can be written at a modern version. Conversion
 table, left = legacy input:
 
 | Legacy instruction (format) | Replacement |

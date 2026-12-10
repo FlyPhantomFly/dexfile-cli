@@ -15,7 +15,7 @@ most one annotation per type; the `of` factories reject a second one with
 
 | Signature | Note |
 |---|---|
-| `public abstract NavigableSet<Annotation> getAnnotations()` | ordered by type |
+| `public abstract IndexedSet<Annotation> getAnnotations()` | ordered by type |
 | `public default Annotation findAnnotation(TypeId)` | floor lookup; null when absent |
 
 ## com.v7878.dex.immutable.CommonAnnotation
@@ -27,7 +27,7 @@ most one annotation per type; the `of` factories reject a second one with
 | Signature | Note |
 |---|---|
 | `public abstract TypeId getType()` | |
-| `public abstract NavigableSet<AnnotationElement> getElements()` | ordered by name |
+| `public abstract IndexedSet<AnnotationElement> getElements()` | ordered by name |
 | `public default AnnotationElement findElement(String)` | floor lookup by name |
 
 ## com.v7878.dex.immutable.Annotation
@@ -39,13 +39,13 @@ visibility and the element values. Visibility is build 0x00, runtime 0x01 or sys
 lowercase. `InnerClass` validates its flags and `MethodParameters` requires equal array lengths,
 both with `IllegalArgumentException`.
 
-**Constructors** — `private Annotation(AnnotationVisibility, TypeId, NavigableSet<AnnotationElement>)`
+**Constructors** — `private Annotation(AnnotationVisibility, TypeId, IndexedSet<AnnotationElement>)`
 
 **Methods**
 
 | Signature |
 |---|
-| `@Internal public static Annotation raw(AnnotationVisibility, TypeId, NavigableSet<AnnotationElement>)` |
+| `@Internal public static Annotation raw(AnnotationVisibility, TypeId, IndexedSet<AnnotationElement>)` |
 | `public static Annotation of(AnnotationVisibility, TypeId, Iterable<AnnotationElement>)` |
 | `public static Annotation of(AnnotationVisibility, TypeId, AnnotationElement...)` |
 | `public static Annotation of(AnnotationVisibility, CommonAnnotation)` |
@@ -64,7 +64,7 @@ both with `IllegalArgumentException`.
 | `public static Annotation Throws(Iterable<TypeId>)` |
 | `public AnnotationVisibility getVisibility()` |
 | `public TypeId getType()` |
-| `public NavigableSet<AnnotationElement> getElements()` |
+| `public IndexedSet<AnnotationElement> getElements()` |
 | `public int hashCode()` |
 | `public boolean equals(Object)` |
 | `public String toString()` |

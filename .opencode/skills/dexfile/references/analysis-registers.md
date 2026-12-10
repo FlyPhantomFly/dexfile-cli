@@ -59,8 +59,8 @@ char, int, float and ref at once. A constant answers by kind, a primitive by bas
 
 `isFloat` is false for a Primitive of `I`; `isLong`/`isDouble` are both true for a wide constant;
 `isRuntimeNonNullRef` excludes ZERO, NULL and the `*_OR_NULL` kinds; `getTypeInfo` is null except
-for a TypedRegister and the STRING, CLASS, METHOD_TYPE, METHOD_HANDLE and REFERENCE kinds; a REFERENCE kind gives `TypeInfo.of(Object)`. `isExactRef`
-is true for string, class and method type constants (nullable kinds too) and for exactly typed
+for a TypedRegister and any reference constant kind other than ZERO/NULL; a REFERENCE kind gives
+`TypeInfo.of(Object)`. `isExactRef` is true for string, class and method type constants (nullable kinds too) and for exactly typed
 references (`new-instance`, `new-array`, a `filled-new-array` result), false for a method handle
 constant, `check-cast`, a field read, an invoke result and a merge of unlike types.
 
@@ -85,7 +85,7 @@ value. A negative address other than `-1`, or `produced` with a negative address
 | `public int slot()` | |
 | `public boolean produced()` | the instruction wrote the value; false at a merge point or a refinement |
 | `public boolean isParameter()` | address is -1 |
-| `public String toString()` | parameter[slot] or hex address[slot], plus `<incoming>` when not produced |
+| `public String toString()` | `<p>[slot]` for a parameter, `<i><hex>[slot]` when the value has no producer, `<hex>[slot]` otherwise |
 | `public boolean equals(Object)` | all three components |
 | `public int hashCode()` | all three components |
 
@@ -190,7 +190,7 @@ Invariant: a range or a non-numeric family; `is*` widens ranges and overlaps.
 | `public boolean isNull()` | only NULL |
 | `public boolean isZeroOrNull()` | ZERO or NULL |
 | `public boolean isRef()` | `isMaybeNullRef()` or `isNonZeroOrNullRef()` |
-| `public String toString()` | printed name; nullable prints `string\|null` |
+| `public String toString()` | printed name; the non-null kind ends with `!` (`string!`), the or-null kind prints bare (`string`) |
 
 Standalone ranges: ZERO `[0]`, BOOL `[1]`, POSITIVE_BYTE `[2..0x7f]`, POSITIVE_SHORT
 `[0x80..0x7fff]`, CHAR `[0x8000..0xffff]`, POSITIVE_INT `[0x10000..0x7fffffff]`, BYTE `[-0x80..-1]`,
@@ -249,7 +249,7 @@ One of `Z B S C I F`; an array or `void` fails the shorty check.
 | Signature | Note |
 |---|---|
 | `public static WidePrimitive of(Identifier source, TypeId type, boolean lo)` | shorty must be J or D |
-| `public String toString()` | `<long:source` for the low half, `>double:source` for the high half |
+| `public String toString()` | `<J:source`/`>J:source` for the halves of a long, `<D:source`/`>D:source` for a double |
 | `public boolean equals(Object)` | origin, type, half |
 | `public int hashCode()` | |
 
@@ -308,8 +308,9 @@ Invariant: element i is register i; no public constructor or mutator; no slot is
 | `public RegisterPair pairAt(int index)` | at(index) and at(index + 1) |
 | `public String describe()` | bar-separated, in brackets |
 
-`isThisInitialized()`: false for static methods and for `<init>` until the receiver is initialised,
-true otherwise; a merge of true and false is false. `describe()` of an empty line prints `[]`.
+`isThisInitialized()`: true for a static method and for a non-constructor instance method; in `<init>`
+it is false until the receiver is initialised; a merge of true and false is false. `describe()` of
+an empty line prints `[]`.
 
 ## com.v7878.dex.analysis.RegisterLine.RegisterPair
 

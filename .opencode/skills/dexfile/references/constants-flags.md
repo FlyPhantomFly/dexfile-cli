@@ -103,10 +103,11 @@ class → `[1 << 3]`); zero flags give the empty string, never `null`, and nothi
 Invariant: `NO_INDEX` is `-1` and `NO_OFFSET` is `0`, and the two are not interchangeable;
 `TYPE_*` and `VALUE_*` codes are sparse, so never compute one as `base + n`.
 
-**Fields** — `public static final int`, API sentinels: `API_M5` `API_M3`
+**Fields** — `public static final int`, API sentinels: `API_M5` `API_M4` `API_M3` `API_M2` `API_M1`
 
-`API_M5` is `0`, the only API `DEX013` accepts. `API_M3` is `-1`, the only API `DEX009` accepts and
-the lowest target API the option layer allows.
+`API_M5` is `0`, `API_M4` `-1`, `API_M3` `-2`, `API_M2` `-3` and `API_M1` `-4` - one api per
+pre-1.0 milestone, `API_M1` the lowest target API the option layer allows; the window each version
+accepts is the `DexVersion` table (constants-versions.md).
 
 **Fields** — `public static final int`, service values: `ENDIAN_CONSTANT` `REVERSE_ENDIAN_CONSTANT` `NO_INDEX` `NO_OFFSET` `MAX_POOL_SIZE`
 
@@ -137,6 +138,15 @@ These are ascending with gaps in the listed order: `0x00`, `0x02`, `0x03`, `0x04
 `0x01`, `0x05`, `0x07`-`0x0F` and `0x12`-`0x14` are unassigned by the format. `ValueType` returns
 the same numbers but declares `BOOLEAN` (`0x1F`) first, so enum order is not tag order.
 
+**Fields** — `public static final int`, legacy annotation value tags: `LEGACY_VALUE_LITERAL` `LEGACY_VALUE_LITERAL_BASE` `LEGACY_VALUE_STRING` `LEGACY_VALUE_TYPE` `LEGACY_VALUE_ENUM` `LEGACY_VALUE_ARRAY` `LEGACY_VALUE_ANNOTATION`
+
+The tags of the `dex\n012`/`dex\n013` annotation value encoding, which carries no modern type
+tags: `LEGACY_VALUE_LITERAL` (`0x80`) holds a 7-bit byte literal inside the tag itself,
+`LEGACY_VALUE_LITERAL_BASE` (`0x30`) is added to a wider literal's data width (one to eight
+bytes), and the reference and structure tags are the ASCII characters
+`LEGACY_VALUE_STRING` (`'s'`), `LEGACY_VALUE_TYPE` (`'t'`), `LEGACY_VALUE_ENUM` (`'e'`),
+`LEGACY_VALUE_ARRAY` (`'['`) and `LEGACY_VALUE_ANNOTATION` (`'@'`).
+
 **Fields** — `public static final int`, method handle types: `METHOD_HANDLE_TYPE_STATIC_PUT` `METHOD_HANDLE_TYPE_STATIC_GET` `METHOD_HANDLE_TYPE_INSTANCE_PUT` `METHOD_HANDLE_TYPE_INSTANCE_GET` `METHOD_HANDLE_TYPE_INVOKE_STATIC` `METHOD_HANDLE_TYPE_INVOKE_INSTANCE` `METHOD_HANDLE_TYPE_INVOKE_CONSTRUCTOR` `METHOD_HANDLE_TYPE_INVOKE_DIRECT` `METHOD_HANDLE_TYPE_INVOKE_INTERFACE`
 
 `0x00`-`0x08` in the listed order: `0x00`-`0x03` reference a field, `0x04`-`0x08` reference a
@@ -164,8 +174,24 @@ of the packed line delta used by the special range, not opcodes.
 Also `0x00`-`0x09` in the listed order, but the three local opcodes are permuted against the modern
 set: M5 has `END_LOCAL` `0x04` and `START_LOCAL_EXTENDED` `0x08`, while the modern set has
 `START_LOCAL_EXTENDED` `0x04`, `END_LOCAL` `0x05` and `RESTART_LOCAL` `0x06`. `0x04` therefore
-means different things in a `dex\n009`/`dex\n013` stream and a modern one; never decode an M5
-stream with the `DBG_*` constants.
+means different things in a `dex\n013` stream and a modern one; never decode an M5
+stream with the `DBG_*` constants. `M5_DBG_START_LOCAL_EXTENDED` and `M5_DBG_SET_FILE` were
+reserved and named but never implemented: the m5 runtime reads `0x08`/`0x09` as operand-free
+no-ops, and no dex013 file carries them.
+
+**Fields** — `public static final int`, M4 debug info opcodes: `M4_DBG_END_SEQUENCE` `M4_DBG_ADVANCE_PC` `M4_DBG_ADVANCE_LINE` `M4_DBG_START_LOCAL` `M4_DBG_END_LOCAL` `M4_DBG_RESTART_LOCAL` `M4_DBG_SET_PROLOGUE_END` `M4_DBG_SET_EPILOGUE_BEGIN` `M4_DBG_FIRST_SPECIAL` `M4_DBG_LAST_SPECIAL` `M4_DBG_LINE_BASE` `M4_DBG_LINE_RANGE`
+
+The M4 machine has no start-local-extended and no set-file: `0x00`-`0x07` in the listed order,
+then `M4_DBG_FIRST_SPECIAL` `0x08` — two below the M5 and modern `0x0A` — with `M4_DBG_LAST_SPECIAL`
+`0xFF`, `M4_DBG_LINE_BASE` `-4` and `M4_DBG_LINE_RANGE` `15`. `0x08` and `0x09` are the two
+smallest special opcodes, so every special decodes differently from an M5 stream; never decode an
+M4 stream with the `M5_DBG_*` or `DBG_*` constants.
+
+**Fields** — `public static final int`, verification error codes: `VERIFY_ERROR_NONE` `VERIFY_ERROR_GENERIC` `VERIFY_ERROR_NO_CLASS` `VERIFY_ERROR_NO_FIELD` `VERIFY_ERROR_NO_METHOD` `VERIFY_ERROR_ACCESS_CLASS` `VERIFY_ERROR_ACCESS_FIELD` `VERIFY_ERROR_ACCESS_METHOD` `VERIFY_ERROR_CLASS_CHANGE` `VERIFY_ERROR_INSTANTIATION`
+
+`0`-`9` in the listed order, the error of `throw-verification-error`; `VerificationError` maps each
+code to the exception it stands for. `VERIFY_ERROR_NONE` is a marker that `VerificationError.of(int)`
+rejects.
 
 ## com.v7878.dex.AnnotationVisibility
 

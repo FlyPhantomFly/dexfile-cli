@@ -1,6 +1,6 @@
 # Skill pack
 
-Four skills live under `.opencode/skills/<skill-id>/SKILL.md` — that's where OpenCode
+Six skills live under `.opencode/skills/<skill-id>/SKILL.md` — that's where OpenCode
 looks for project skills. The directory name is the skill ID, `SKILL.md` is the entry
 point, and `references/` and `scripts/` sit next to it. This index file stays outside
 that directory so OpenCode doesn't pick it up as a flat skill. Paths are repo-root
@@ -11,13 +11,14 @@ the repo, so each corpus skill says where its files come from.
 
 ## What's in here
 
-Four skills: one library API reference and three corpus cookbooks.
+Six skills: one library API reference, one format reference, and four corpus cookbooks.
 
 1. **[dexfile](skills/dexfile/SKILL.md)** — a reference skill for
    [DexFile](https://github.com/vova7878/DexFile) (the vendored upstream `dev` build
-   @ `b0a4837`, pinned in `build.gradle.kts` — lambda opcodes, `Opcode.candidates`). It
-   maps the library's public API: 169 documented types across 11 packages, one question
-   per file, complete member lists. Entry point: `skills/dexfile/SKILL.md`.
+   @ `5f12c35`, pinned in `build.gradle.kts` — milestone dexes, lambda opcodes,
+   version-aware `Opcode.candidates`). It maps the library's public API: 180 documented
+   types (138 top-level) across 11 packages, one question per file, complete member lists.
+   Entry point: `skills/dexfile/SKILL.md`.
 
 2. **[vlad-dex](skills/vlad-dex/SKILL.md)** — cookbook for the Android platform SDK
    corpus at `tests/vlad_dex/` (15 SDK dexes, API 26–37.2, as DEX041 containers,
@@ -34,6 +35,16 @@ Four skills: one library API reference and three corpus cookbooks.
    `wrapped@30` magic scan, the shallow-api-34 vs deep-api-28 ladder split, and the
    154,424 verbatim quickened odex instructions.
 
+5. **[dex-format](skills/dex-format/SKILL.md)** — the DEX format itself: header and
+   section layout, instruction formats, and the Dalvik bytecode catalogue. Three reference
+   documents (3,550 lines) mirrored from upstream's `dex-doc-test` branch; use it when the
+   question is about the format rather than the Java API.
+
+6. **[milestone-dex](skills/milestone-dex/SKILL.md)** — cookbook for
+   `tests/milestone-dex/` (dex007, dex009 M2/M3, dex012, dex013 plus dey wrappers; 702 /
+   2,259 / 3,001 / 3,007 / 3,008 classes). Covers reading, same-version round-trips,
+   conversion to modern, and the known patch limitation.
+
 ## Local test corpora
 
 Not in git — copy them from the originals when you need them:
@@ -43,6 +54,7 @@ Not in git — copy them from the originals when you need them:
 | `vlad_dex/` | `~/jadx-emu/protected_apks/test_dex/vlad_dex` (15 SDK dexes, 44 MB) |
 | `AndroidLegacy-main/` | `~/jadx-emu/protected_apks/test_dex/AndroidLegacy-main/` (4 dex/dey files + 550 MB of source zips) |
 | `boot-framework.vdex` | `~/jadx-emu/protected_apks/test_dex/boot-framework.vdex` (19 MB) |
+| `milestone-dex/` | `~/github/DexFile/dex` (10 dex/dey files, 50 MB) |
 
 ## Reference index
 
@@ -72,11 +84,19 @@ Not in git — copy them from the originals when you need them:
 | `skills/dexfile/references/constants-flags.md` | Access flags, format constants, annotation visibility |
 | `skills/dexfile/references/constants-versions.md` | Versions, encoded value tags, method handles |
 | `skills/dexfile/references/type-index.md` | Type index |
-| `skills/dexfile/references/collections.md` | Sorted primitive collections |
+| `skills/dexfile/references/collections.md` | `IndexedSet`/`IndexedMap`, array-backed variants, and the sorted primitive collections |
 | `skills/dexfile/references/analysis-classpath.md` | ClassPath: static resolution and dispatch |
 | `skills/dexfile/references/analysis-dataflow.md` | Dataflow: analysing one method |
 | `skills/dexfile/references/analysis-registers.md` | Registers: the value lattice |
 | `skills/dexfile/references/analysis-types.md` | Types: TypeInfo and TypeResolver |
+
+## dex-format references
+
+| File | Covers |
+| --- | --- |
+| `skills/dex-format/references/dex-format.md` | DEX header, pools, class definitions, code items, debug info, map list |
+| `skills/dex-format/references/instruction-formats.md` | the 10x–5rc formats and payload shapes |
+| `skills/dex-format/references/dalvik-bytecode.md` | the opcode catalogue and semantics |
 
 ## Why keep it at all
 
@@ -86,20 +106,23 @@ Two of the bugs fixed in v0.1.4 (the stale `art` flag behind `withTargetApi`, an
 relevant reference file instead of guessing at the API — that habit is what turned the
 "unreadable" test files into working reads.
 
-## Verified against the vendored jar — 2026-11-30 update
+## Verified against the vendored jar — 2026-12-09 update
 
-The CLI's build **vendors upstream dev @ `b0a4837`** (unreleased; lambda opcodes +
-`Opcode.candidates`). The current check against the jar built from this repo reports
-**1,678 of 1,678 documented signatures exact across 169 types** (0 mismatches).
+The CLI's build **vendors upstream dev @ `5f12c35`** (unreleased; milestone dexes,
+lambda opcodes, version-aware `Opcode.candidates`). The current check against the jar
+built from this repo reports **2,020 of 2,020 documented signatures exact across 180
+types** (0 mismatches). The verifier now also walks each type's supertypes and
+interfaces, so inherited and default methods (the `IndexedMap.isEmpty`/`IndexedSet`
+family) are checked where the docs list them.
 
-The reference files were generated from upstream's dev branch and describe **the API our
-build actually ships**: `InstructionN0ci` (20bc/40sc verification-error instructions), the
-`SmaliIO.print*` family with `SmaliOptions`, `VerificationError`,
-`CodeBuilder.f20bc/f40sc`, the collections/analysis additions, the six lambda opcodes
-(`INVOKE_LAMBDA`, `CAPTURE_VARIABLE`, `CREATE_LAMBDA`, `LIBERATE_VARIABLE`, `BOX_LAMBDA`,
-`UNBOX_LAMBDA`) and `Opcode.candidates`. Historical note: when the pin was still
-**DexFile v1.7.0**, 1,579 of 1,672 members verified exact across 164 types, with 20 more
-matching on name+params+return with only a `final` modifier differing (all
+The reference files were regenerated from upstream's dev branch and describe **the API
+our build actually ships**: the milestone versions `DEX007`–`DEX013` (read and write),
+`IndexedSet`/`IndexedMap`, the `Raw10tt`/`Raw20tt`/`Wrapper50tt` formats, 23 instruction
+carriers, the six lambda opcodes, `Opcode.candidates`, the `SmaliIO.print*` family with
+`SmaliOptions`, `VerificationError`, `CodeBuilder.f20bc/f40sc` and `WriteOptions`'
+`class_size_hint`. Historical note: when the pin was still **DexFile v1.7.0**, 1,579 of
+1,672 members verified exact across 164 types, with 20 more matching on
+name+params+return with only a `final` modifier differing (all
 `equals`/`hashCode`/`toString` on records — cosmetic).
 
 The CLI's library calls all exist in the vendored jar (it compiles against it) and are
@@ -111,11 +134,11 @@ few hundred other members ride in non-signature tables, so don't treat the table
 exhaustive.
 
 What used to be **dev-branch-only vs the v1.7.0 pin** — and is now **part of the vendored
-`b0a4837` build**:
+`5f12c35` build**:
 
 | Where | Items |
 | --- | --- |
-| `collections.md` | `replace`/`putIfAbsent`/`computeIfAbsent`/`removeRange`/`addRange`/`addAll`/`removeAtRange` on the 4 collections |
+| `collections.md` | `replace`/`putIfAbsent`/`computeIfAbsent`/`removeRange`/`addRange`/`addAll`/`removeAtRange` on the primitive collections |
 | `opcodes.md` | `Opcode.isLegacy()` |
 | `analysis-dataflow.md` | `value_usages`, `is_used_in_branch`, `Position.resultType`, `Position.exceptionType`, `AnalyzedMethod.ValueUsage` |
 | `code-emitters.md` | `f20bc`/`f40sc` with the `VerificationError` type |
@@ -134,12 +157,19 @@ tables to `javap` of `build/libs/dexfile-cli.jar`; regenerate the jar with
   40sc form (v1.7.0 could neither parse nor write these).
 * `--api N` now reaches the **write** options too (assemble/patch/split/merge/convert,
   since v0.1.9+`a65e922`; `extract`'s `--api` is read-side only), not just the read ladder.
-* **Known upstream ambiguity (now queryable, and guarded):** opcode byte `0xed` maps to
+* **Known upstream ambiguity (queryable, and guarded):** opcode byte `0xed` maps to
   `throw-verification-error` (dalvik, api ≥ 5) and to `iput-char-quick` (api 23–30,
   runtime-agnostic) — reading an odex-bearing 035 file at an art-era rung can decode it
-  as the quick op. `Opcode.candidates(0xed)` exposes both claimants (the era-ambiguity
-  report landed upstream as `b0a4837`), and the CLI refuses to write such bytes with
-  exit 5 `ambiguous_odex`, naming the read interpretation, both decodings and the fix:
-  prefer `--era dalvik|art` (pins the runtime family on read and write; `--api` still
-  pins the level), then `--allow-ambiguous-odex` to proceed with a `warning` in the
-  result. Non-ambiguous odex opcodes are written verbatim.
+  as the quick op. On this snapshot `Opcode.candidates` filters the dex-version groups
+  (`dex007+009`, `dex012+013`, `dex035+`): `candidates(0x15, DEX035)` is
+  `[CONST_HIGH16]`, while `candidates(0xed, DEX035)` still exposes both claimants. It
+  does not filter api/art, so the CLI keeps its own option-set sweep; the open upstream
+  change `opcode-candidates-dex-version` makes the query exact per version/API window.
+  The CLI refuses to write such bytes with exit 5 `ambiguous_odex`, naming the read
+  interpretation, both decodings and the fix: prefer `--era dalvik|art` (pins the
+  runtime family on read and write; `--api` still pins the level), then
+  `--allow-ambiguous-odex` to proceed with a `warning` in the result. Non-ambiguous
+  odex opcodes are written verbatim.
+* **Milestone conversion:** `convert --to 007|009|012|013` writes a same-version
+  round-trip; `convert` to 035+ applies `LegacyRewriter`. Cross-version milestone
+  targets and modern → milestone are usage errors.

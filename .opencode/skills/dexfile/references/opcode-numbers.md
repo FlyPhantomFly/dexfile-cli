@@ -14,15 +14,15 @@ Invariant: a format is a fixed width of 1..5 code units, or a payload whose `get
 `hasReferenceType1()` is true for the 16 formats with a reference slot and `hasReferenceType2()`
 only for `Format45cc` and `Format4rcc`.
 
-**Fields** — `public static final Format`: 1 unit - `Format10t` `Format10x` `Format11n` `Format11p` `Format11x` `Format12x` `FormatRaw10x` `FormatRaw10c`
+**Fields** — `public static final Format`: 1 unit - `Format10t` `Format10x` `Format11n` `Format11p` `Format11x` `Format12x` `FormatRaw10x` `FormatRaw10c` `FormatRaw10tt`
 
-**Fields** — `public static final Format`: 2 units - `Format20bc` `Format20t` `Format20t_24` `Format21c` `Format21ih` `Format21lh` `Format21s` `Format21t` `Format22b` `Format22c` `Format22s` `Format22t` `Format22x` `Format23x` `FormatRaw20c` `FormatWrapper20x`
+**Fields** — `public static final Format`: 2 units - `Format20bc` `Format20t` `Format20t_24` `Format21c` `Format21ih` `Format21lh` `Format21s` `Format21t` `Format22b` `Format22c` `Format22s` `Format22t` `Format22x` `Format23x` `Format25x` `FormatRaw20c` `FormatRaw20tt` `FormatWrapper20x`
 
 **Fields** — `public static final Format`: 3 units - `Format30t` `Format31c` `Format31i` `Format31t` `Format32x` `Format34c` `Format35c` `Format3rc`
 
 **Fields** — `public static final Format`: 4 units - `Format40sc` `Format41c` `Format45cc` `Format4rcc` `FormatWrapper40ci`
 
-**Fields** — `public static final Format`: 5 units - `Format51l` `Format52c` `Format5rc`
+**Fields** — `public static final Format`: 5 units - `Format51l` `Format52c` `Format5rc` `FormatWrapper50tt`
 
 **Fields** — `public static final Format`: payload, -1 units - `ArrayPayload` `PackedSwitchPayload` `SparseSwitchPayload` `MPackedSwitchPayload` `MSparseSwitchPayload`
 
@@ -58,7 +58,7 @@ the configuration is simply absent, so a miss is a normal outcome.
 
 | Signature | Note |
 |---|---|
-| `public static Opcodes of(DexVersion dex, DexOptions<?> options)` | reads only api, art, odex, expanded |
+| `public static Opcodes of(DexVersion dex, DexOptions<?> options)` | reads api, art, odex, expanded and the lambda flag |
 | `public Opcode getOpcodeByValue(int value)` | IllegalArgumentException when nothing matches |
 | `public int getOpcodeValue(Opcode opcode)` | IllegalArgumentException when the constraint rejects |
 
@@ -68,12 +68,10 @@ configuration allows.
 ## The constraint model
 
 An `Opcode` constant carries a **constraint**, not a number: a predicate over the dex version, the
-api level and the `odex`/`expanded` flags, plus the integer it maps to. `Opcodes.of` walks every
-constant, keeps the ones the constraint accepts and stores value -> constant. A miss throws with the
-constraint and the configuration:
-
-> Constraints for opcode INVOKE_VIRTUAL ((cdex || dex >= DEX035) -> {6e}) do not allow
-> obtaining int value, options={dex=DEX009, api=26, art=false, odex=false, expanded=false}
+api level, the runtime and the `odex`/`expanded`/lambda flags, plus the integer it maps to.
+`Opcodes.of` walks every constant, keeps the ones the constraint accepts and stores value ->
+constant. A miss throws `IllegalArgumentException` naming the opcode, its constraint and the
+options configuration.
 
 `getOpcodeByValue` also lists constants whose constraint *contains* the requested number, which is
 how you learn that a value exists in another configuration.
@@ -82,25 +80,29 @@ Four independent inputs, in order of effect:
 
 | Input | Effect |
 |---|---|
-| dex version | modern needs dex035+ or any compact dex; legacy needs dex009/dex013 exactly |
-| api | polymorphic/custom calls at 26, method-handle/type constants at 28, /jumbo at 14-15 |
+| dex version | modern needs dex035+ or any compact dex; legacy needs a milestone version exactly |
+| api | polymorphic/custom calls at 26, method-handle/type constants at 28, lambda at 24-25, /jumbo at 14-15 |
 | art | a few odex quick-field and quick-invoke numbers differ between Dalvik and ART |
-| odex, expanded | odex-only and expanded constants are absent unless their own flag is on |
+| odex, expanded, lambda | odex-only, expanded and lambda constants are absent unless their own flag is on |
 
 `odex` and `EXPANDED` are **independent**: a /jumbo constant that is also odex-only needs both
 flags, and turning `odex` on enables no /jumbo constant. `odexOnly()` means
 `withOdexInstructions(true)`, not "inside an .odex container". `isExpanded()` means
-`withExpandedInstructions(true)` with api 14-15, whatever the dex version.
+`withExpandedInstructions(true)` with api 14-15, whatever the dex version. `isExperimentalLambda()`
+means `withLambdaInstructions(true)` with api 24-25: the six lambda constants answer `0xf3` and
+`0xf5`-`0xf9` there, and `0xf4` belongs to nothing.
 
-`0x15` is `CONST_WIDE_16` in dex009/dex013 and `CONST_HIGH16` from dex035 on; `0x1a` is
-`M_CONST_SPECIAL` against `CONST_STRING`; `THROW` is `0x32`, `0x33` or `0x27`; only
-`ARRAY_PAYLOAD` (`0x300`) keeps one number everywhere.
+`0x15` is `CONST_WIDE_16` in the milestone versions and `CONST_HIGH16` from dex035 on; `0x1a` is
+`M_CONST_SPECIAL` against `CONST_STRING`; `THROW` is `0x32`, `0x33` or `0x27`; `ARRAY_PAYLOAD`
+(`0x300`) keeps one number everywhere.
 
-Two shapes that are easy to misread. `11p` exists only in dex009/dex013 and holds the two legacy
+Two shapes that are easy to misread. `11p` is legacy-only and holds the two
 `m-const*` instructions, which are **not** odex (`odexOnly()` is false for both). And `sget`/`sput`
 with all their typed forms are `21c` - one register plus a field index - so they need
 `InstructionN1c`, never a `22c` carrier. `34c` is legacy-only, and the `RAW*` constants have no
-number at all: their first code unit is the stored value.
+number at all: their first code unit is the stored value. The `WRAPPER_*` constants take
+`0xf900`-`0xff00`, which is how a raw instruction survives a byte round trip
+(instructions.md).
 
 Read a number through the table, never from a constant:
 
@@ -115,16 +117,15 @@ Opcode back = table.getOpcodeByValue(0x6e);                // Opcode.INVOKE_VIRT
 **Within one option set a byte has exactly one claimant.** Ambiguity is *across option
 sets*: the same byte decodes as different instructions depending on the reader's
 api / art-vs-dalvik era, and the file carries no runtime-era info. Generated from the same
-sweep the CLI uses (`Commands.buildAmbiguity`: `DexVersion` × api 1–36 × art × odex=true ×
-expanded, values 0x00–0xFF via `Opcodes.getOpcodeByValue`), verified against upstream
-`Opcode.java` constraints.
+sweep the CLI uses (`Commands.buildAmbiguity`: per dex version, api `min..min(max, 37)` ×
+art × odex=true × expanded × lambda, values 0x00–0xFF via `Opcodes.getOpcodeByValue`),
+verified against upstream `Opcode.java` constraints.
 
 | dex version | ambiguous bytes (odex=true) |
 | --- | --- |
 | DEX035 | **28** with the lambda era swept (22 without it): 0x73, 0xe3–0xeb, 0xed–0xf2 (0xf0 has 3 claimants), 0xf3, 0xf5–0xf9 (lambda claimants at api 24–25; 0xf4 carries no instruction), 0xfa–0xff |
 | DEX036 | 8: 0xe3–0xea |
-| DEX037/038/039/041/CDEX001/DEX009/DEX013 | none — verified: even with the lambda era swept (withLambdaInstructions at api 24–25), the lambda opcodes only appear in DEX035's table |
-| DEX009/013 | none (`M_EXECUTE_INLINE` at 0xee is owned by these versions — separated by **dex version**, not options) |
+| DEX037/038/039/040/041/CDEX001/DEX007/DEX009/DEX012/DEX013 | none — verified: even with the lambda era swept (withLambdaInstructions at api 24–25), the lambda opcodes only appear in DEX035's table |
 | DEX035 with odex=**false** | 1: 0xff (`CONST_CLASS_JUMBO` vs `CONST_METHOD_TYPE`) |
 
 DEX035 claimant detail (constraint summary from `Opcode.java`):
@@ -146,5 +147,14 @@ DEX035 claimant detail (constraint summary from `Opcode.java`):
 | 0xfe | CONST_METHOD_HANDLE (api ≥ 26) | SPUT_OBJECT_VOLATILE | |
 | 0xff | CONST_CLASS_JUMBO (expanded, api 14–15) | CONST_METHOD_TYPE (api ≥ 28) | |
 
-`M_EXECUTE_INLINE` (legacy 0xee, dex 009/013) is **not** an options ambiguity: dex 009/013
-own it, and it only resolves with odex=true.
+`M_EXECUTE_INLINE` (legacy 0xee, dex007/009) is **not** an options ambiguity: those dex
+versions own it, and it only resolves with odex=true. The other milestone versions are
+separated by dex version too.
+
+`Opcode.candidates(v, dex)` is related but not the same question. On this snapshot it
+filters the dex-version groups (dex007+dex009, dex012+dex013, dex035+), but it does not
+filter api/art, so it can still list claimants outside a version's API window — e.g.
+`candidates(0xed, DEX009)` returns both `THROW_VERIFICATION_ERROR` and `IPUT_CHAR_QUICK`
+although neither is reachable in the dex009 API range. The open upstream change
+`opcode-candidates-dex-version` makes the query exact per version/API window. The CLI's
+write guard uses the option-set sweep above, not `candidates`.
