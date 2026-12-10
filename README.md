@@ -24,7 +24,7 @@ If you were looking for the library itself, that's [vova7878/DexFile](https://gi
 | Patching | Full rewriter API (`DexRewriter`) | `patch` drives that rewriter for you from a JSON ops file — no rewriter boilerplate |
 | Smali | `SmaliIO` API | `assemble`: one smali text file → dex |
 | Splitting | `DexIO.balanceAll` | `split`: same balancer, wired to write the parts out |
-| Build | Gradle build with a Java 17 toolchain | Compiles with `options.release = 17` from whatever JDK runs Gradle, so no toolchain provisioning is needed |
+| Build | Gradle build with a Java 17 toolchain | Selects an installed Java 17 toolchain itself and compiles with `options.release = 17`; the launcher JDK does not affect the jar |
 | Distribution | Gradle/Maven dependency | One fat jar via Shadow — `java -jar`, no install step |
 
 What deliberately does **not** differ: format support. Every read/write capability (007–041, odex instructions, cdex, containers) comes from DexFile unchanged. If the library can't do it, neither can the CLI. The one CLI-level policy on top is that `--to 007|009|012|013` is a same-version round-trip; cross-version rewrites go through 035+.
@@ -35,7 +35,7 @@ What deliberately does **not** differ: format support. Every read/write capabili
 sh gradlew shadowJar        # → build/libs/dexfile-cli.jar
 ```
 
-The wrapper downloads Gradle 9.8.1 on first run, so all you need is a JDK it can run under (this repo is built with JDK 21). The bytecode targets Java 17, so at runtime any JRE 17+ is fine.
+The wrapper downloads Gradle 9.8.1 on first run. The build selects a Java 17 toolchain itself (Gradle auto-detects an installed JDK 17), so the jar is reproducible with JDK 17 whichever JDK runs Gradle; at runtime any JRE 17+ is fine.
 
 **The jar is reproducible:** entry timestamps are fixed and entry order is stable (set explicitly in the build), so rebuilding a tagged release reproduces the released artifact's sha256 byte-for-byte (checked for v0.3.0, v0.4.0, v0.5.0, v0.5.1 and v0.6.0 on Linux; a Windows build differs in the zip "made by" platform byte). A release's own hash belongs in its release notes, written when the tag is cut: any source change after that point changes it.
 

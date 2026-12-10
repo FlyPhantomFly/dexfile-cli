@@ -30,12 +30,14 @@ tasks.test {
 }
 
 java {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
+    // v0.6.0 reproduces only under JDK 17: javac 21 emits different class
+    // files. Pin the toolchain so the launcher JDK does not decide the jar;
+    // Gradle auto-detects an installed JDK 17.
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
 }
 
-// This CLI compiles with whatever JDK runs Gradle and targets release 17
-// bytecode — no toolchain provisioning or toolchain resolution needed.
 tasks.withType<JavaCompile>().configureEach {
     options.release = 17
     options.encoding = "UTF-8"
@@ -60,8 +62,8 @@ tasks.withType<ShadowJar>().configureEach {
     // (proven for v0.3.0 against the published pin, and re-verified for
     // v0.4.0 with a clean rebuild).
     // Cross-machine caveats: build on Linux (the zip "made by" platform byte
-    // differs on Windows builds) and any JDK 17+ (javac --release 17 pins
-    // the bytecode level; entry data is deterministic).
+    // differs on Windows builds); the Java 17 toolchain compiles the classes,
+    // and entry data is deterministic.
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
 }
