@@ -1637,7 +1637,13 @@ final class Commands {
         // cdex 001 is Android 9 (API 28) era ART output — rewrite it to DEX037
         // (introduced in API 24, covering the cdex era with room to spare)
         // rather than dropping to 035.
-        DexVersion target = original.isCompact() ? DexVersion.DEX037 : original;
+        // A milestone (007/009/012/013) was rewritten to the modern instruction
+        // set above (toModernIfNeeded), and the milestone writers refuse modern
+        // opcodes such as invoke-static, so writing it back as its own version
+        // failed for any method that calls another. It goes out as DEX035, the
+        // same target `convert` and `split` use for milestone input.
+        DexVersion target = original.isCompact() ? DexVersion.DEX037
+                : original.isMilestone() ? DexVersion.DEX035 : original;
         WriteOpts wo = writeOptionsEx(target, apiOverride, era);
         String path = outPath != null ? outPath : input; // .bak is the Python side's job
         // the guard compares the READ interpretation against the write options —

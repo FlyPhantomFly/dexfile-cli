@@ -11,7 +11,9 @@ import com.v7878.dex.builder.CodeBuilder;
 import com.v7878.dex.immutable.ClassDef;
 import com.v7878.dex.immutable.Dex;
 import com.v7878.dex.immutable.ProtoId;
+import com.v7878.dex.immutable.MethodId;
 import com.v7878.dex.immutable.TypeId;
+import com.v7878.dex.immutable.bytecode.InstructionNv4c;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -116,5 +118,47 @@ class MilestoneTest {
                 Opcode.candidates(0x15, DexVersion.DEX035));
         assertEquals(EnumSet.of(Opcode.THROW_VERIFICATION_ERROR, Opcode.IPUT_CHAR_QUICK),
                 Opcode.candidates(0xed, DexVersion.DEX035));
+    }
+
+    /** A milestone method that calls another (legacy m-invoke-static) and loads a string. */
+    private static byte[] buildWithLegacyInvoke(DexVersion version) {
+        int flags = AccessFlag.PUBLIC.value() | AccessFlag.STATIC.value();
+        MethodId callee = MethodId.of(TypeId.of("Ltest/M;"), "m", ProtoId.of(TypeId.V));
+        ClassDef cls = ClassBuilder.build(TypeId.of("Ltest/M;"), cb -> cb
+                .withFlags(AccessFlag.PUBLIC)
+                .withSuperclass(TypeId.OBJECT)
+                .withMethodBody("m", ProtoId.of(TypeId.V), flags, 0, CodeBuilder::return_void)
+                .withMethodBody("s", ProtoId.of(TypeId.of("Ljava/lang/String;")), flags, 1, c -> c
+                        .raw(InstructionNv4c.of(Opcode.M_INVOKE_STATIC, 0, 0, 0, 0, 0, callee))
+                        .const_string(0, "hello")
+                        .return_object(0)));
+        WriteOptions wo = WriteOptions.defaultOptions()
+                .withDexVersion(version)
+                .withTargetApi(version.getMaxApi())
+                .withTargetForArt(false)
+                .withOdexInstructions(true);
+        return DexIO.write(wo, Dex.of(cls));
+    }
+
+    @Test
+    void patchOnAMilestoneWritesDex035(@TempDir Path dir) throws Exception {
+        // the milestone writers refuse modern invoke-static, so writing the
+        // LegacyRewriter output back as the milestone failed with invalid_dex
+        Path ops = dir.resolve("ops.json");
+        Files.writeString(ops, "{\"ops\":[{\"op\":\"replace-const-string\",\"old\":\"hello\",\"new\":\"world\"}]}");
+        for (DexVersion version : new DexVersion[]{
+                DexVersion.DEX007, DexVersion.DEX009, DexVersion.DEX012, DexVersion.DEX013}) {
+            Path in = dir.resolve(version.name() + ".dex");
+            Files.write(in, buildWithLegacyInvoke(version));
+            Path out = dir.resolve(version.name() + ".patched.dex");
+            Map<?, ?> r = Commands.patch(in.toString(), ops.toString(), out.toString(), null, null, false);
+            assertEquals(version.name(), r.get("version_from"));
+            assertEquals("DEX035", r.get("version_to"));
+            Map<?, ?> outInfo = info(out.toString());
+            assertEquals("DEX035", outInfo.get("version"));
+            assertEquals(1, classes(outInfo));
+            String text = new String(Files.readAllBytes(out), java.nio.charset.StandardCharsets.ISO_8859_1);
+            assertTrue(text.contains("world") && !text.contains("hello"), version + ": string not replaced");
+        }
     }
 }
