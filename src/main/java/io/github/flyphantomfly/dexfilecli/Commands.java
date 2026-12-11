@@ -865,17 +865,13 @@ final class Commands {
                         // checks pass — a skipped-too-large duplicate is not
                         // "written as" anything.)
                         String reportName = entry.getName();
-                        String extractName = entry.getName();
-                        if (!usedEntryNames.add(extractName)) {
-                            int dot = extractName.lastIndexOf('.');
-                            String base = dot >= 0 ? extractName.substring(0, dot) : extractName;
-                            String ext = dot >= 0 ? extractName.substring(dot) : ".dex";
-                            int dup = 1;
-                            while (!usedEntryNames.add(base + ".dup" + dup + ext)) {
-                                dup++;
-                            }
-                            extractName = base + ".dup" + dup + ext;
-                        }
+                        // Reserve the name by the path it lands on, not its
+                        // spelling: "sub/../classes.dex" and "./classes.dex"
+                        // write onto classes.dex too.
+                        String landsOn = out.relativize(out.resolve(entry.getName()).normalize())
+                                .toString();
+                        String extractName = reserveName(landsOn, usedEntryNames);
+                        boolean renamed = !extractName.equals(landsOn);
                         long declared = entry.getSize();
                         if (capMb > 0 && declared > capBytes) {
                             skipped.add(Json.obj("name", entry.getName(), "reason", "too_large"));
@@ -898,9 +894,18 @@ final class Commands {
                                     "error", String.valueOf(e.getMessage())));
                             continue;
                         }
-                        if (reportName.equals(extractName)) {
-                            List<Object> written = extractDexBlob(dexBytes, extractName,
-                                    out.toString(), apiOverride, era);
+                        List<Object> written;
+                        try {
+                            written = extractDexBlob(dexBytes, extractName, out.toString(),
+                                    apiOverride, era, usedEntryNames);
+                        } catch (UnreadableContainerException e) {
+                            // a corrupt container entry is skipped like a corrupt
+                            // flat one; it must not abort the whole extract
+                            skipped.add(Json.obj("name", entry.getName(), "reason", "invalid_dex",
+                                    "error", String.valueOf(e.getCause().getMessage())));
+                            continue;
+                        }
+                        if (!renamed) {
                             if (written.isEmpty()) {
                                 // F-20: the entry is not dex content — it is
                                 // reported as skipped, never written
@@ -910,8 +915,6 @@ final class Commands {
                                 dexes.addAll(written);
                             }
                         } else {
-                            List<Object> written = extractDexBlob(dexBytes, extractName,
-                                    out.toString(), apiOverride, era);
                             if (!written.isEmpty()) {
                                 // the copy really landed under its .dupN name
                                 duplicateEntries.add(Json.obj("entry", reportName,
@@ -943,8 +946,13 @@ final class Commands {
                             + " MB, above the " + capMb + " MB entry cap (raise --max-entry-mb, or set it to 0)");
                 }
                 byte[] data = readFile(input);
-                List<Object> written = extractDexBlob(data, inPath.getFileName().toString(),
-                        out.toString(), apiOverride, era);
+                List<Object> written;
+                try {
+                    written = extractDexBlob(data, inPath.getFileName().toString(),
+                            out.toString(), apiOverride, era, new java.util.HashSet<>());
+                } catch (UnreadableContainerException e) {
+                    throw (RuntimeException) e.getCause();
+                }
                 if (written.isEmpty()) {
                     // F-20: a bare input that is not dex content (garbage,
                     // empty, truncated) fails with the structured not_a_dex
@@ -972,8 +980,9 @@ final class Commands {
         if (!duplicateEntries.isEmpty()) {
             result.put("duplicate_entry", Json.obj(
                     "severity", "warning",
-                    "message", "the archive carries duplicate entry names; each copy was "
-                            + "written under its own .dupN name so nothing was overwritten",
+                    "message", "the archive carries entry names that land on the same file "
+                            + "(duplicates, aliases like sub/../x.dex, or a container part's name); "
+                            + "each copy was written under its own .dupN name so nothing was overwritten",
                     "entries", duplicateEntries));
         }
         return result;
@@ -1022,25 +1031,57 @@ final class Commands {
         return null;
     }
 
-    private static List<Object> extractDexBlob(byte[] data, String label, String dir, Integer apiOverride, String era) {
+    /** A container blob that does not read; the cause is the library's error. */
+    private static final class UnreadableContainerException extends RuntimeException {
+        UnreadableContainerException(RuntimeException cause) {
+            super(cause);
+        }
+    }
+
+    /** The first of name, name.dup1.dex, name.dup2.dex, … that is not reserved yet; reserves it. */
+    private static String reserveName(String name, java.util.Set<String> reserved) {
+        if (reserved.add(name)) {
+            return name;
+        }
+        String base = name.endsWith(".dex") ? name.substring(0, name.length() - 4) : name;
+        int dup = 1;
+        while (!reserved.add(base + ".dup" + dup + ".dex")) {
+            dup++;
+        }
+        return base + ".dup" + dup + ".dex";
+    }
+
+    private static List<Object> extractDexBlob(byte[] data, String label, String dir, Integer apiOverride, String era,
+                                               java.util.Set<String> reserved) {
         List<Object> out = new ArrayList<>();
         DexVersion v = versionAt(data, 0);
         if (v != null && v.isDexContainer()) {
             int readApi = apiOverride != null ? apiOverride : v.getMinApi();
             boolean readArt = readArtOf(readApi, era);
-            Dex[] parts = DexIO.readDexContainer(readOptions(v, apiOverride, era), data, 0);
-            WriteOpts wo = writeOptionsEx(DexVersion.DEX035, apiOverride, era);
+            Dex[] parts;
             List<OdexScan> scans = new ArrayList<>();
-            for (Dex part : parts) {
-                scans.add(scanModel(part, v, readApi, era));
+            try {
+                parts = DexIO.readDexContainer(readOptions(v, apiOverride, era), data, 0);
+                for (Dex part : parts) {
+                    scans.add(scanModel(part, v, readApi, era));
+                }
+            } catch (RuntimeException e) {
+                throw new UnreadableContainerException(e);
             }
+            WriteOpts wo = writeOptionsEx(DexVersion.DEX035, apiOverride, era);
             boolean overridden = guardAmbiguousWrite(
                     aggregateScans(scans, readApi, readArt), wo, false, "extract");
             for (int i = 0; i < parts.length; i++) {
-                String name = label + ".part" + i + ".dex";
+                // F-D2: part names share the reserved set with entry names, so a
+                // part and an entry of the same name never overwrite each other
+                String wanted = label + ".part" + i + ".dex";
+                String name = reserveName(wanted, reserved);
                 String path = Path.of(dir, name).toString();
                 Map<String, Object> partInfo = Json.obj("name", name, "path", path, "from", v.name(),
                         "classes", parts[i].getClasses().size(), "container_part", true);
+                if (!name.equals(wanted)) {
+                    partInfo.put("renamed_from", wanted);
+                }
                 writeDex(path, wo.opts(), parts[i], v, scans.get(i).ambiguousOps(),
                         scans.get(i).ambiguousBytes());
                 if (overridden) {
