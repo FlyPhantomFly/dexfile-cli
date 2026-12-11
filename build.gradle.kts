@@ -30,9 +30,9 @@ tasks.test {
 }
 
 java {
-    // v0.6.0 reproduces only under JDK 17: javac 21 emits different class
-    // files. Pin the toolchain so the launcher JDK does not decide the jar;
-    // Gradle auto-detects an installed JDK 17.
+    // Release jars reproduce only under JDK 17: javac 21 emits different
+    // class files. Pin the toolchain so the launcher JDK does not decide the
+    // jar; Gradle auto-detects an installed JDK 17.
     toolchain {
         languageVersion = JavaLanguageVersion.of(17)
     }
@@ -57,10 +57,9 @@ tasks.withType<ShadowJar>().configureEach {
 
     // Reproducible artifact: fixed entry timestamps (1980-01-01) and stable
     // entry order, set EXPLICITLY so determinism does not depend on the
-    // shadow plugin's defaults surviving an upgrade. Verified: rebuilding a
+    // shadow plugin's defaults surviving an upgrade. A clean rebuild of a
     // tagged release reproduces the released artifact's sha256 byte-for-byte
-    // (proven for v0.3.0 against the published pin, and re-verified for
-    // v0.4.0 with a clean rebuild).
+    // (the README lists the releases checked).
     // Cross-machine caveats: build on Linux (the zip "made by" platform byte
     // differs on Windows builds); the Java 17 toolchain compiles the classes,
     // and entry data is deterministic.

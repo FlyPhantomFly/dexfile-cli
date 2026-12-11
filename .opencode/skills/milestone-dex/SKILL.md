@@ -1,6 +1,6 @@
 ---
 name: milestone-dex
-description: Use when testing dexfile-cli against the pre-release milestone dex corpus at tests/milestone-dex (dex007, dex009 M2/M3, dex012, dex013 plus dey wrappers) — reading, same-version round-trips, conversion to modern, and the known patch limitation.
+description: Use when testing dexfile-cli against the pre-release milestone dex corpus at tests/milestone-dex (dex007, dex009 M2/M3, dex012, dex013 plus dey wrappers) — reading, same-version round-trips, conversion to modern, and patching (written as DEX035).
 ---
 
 # Milestone dex corpus — dex007 to dex013
@@ -50,11 +50,13 @@ matter. The flat files have no map section (`map_items: 0`).
   odex-only set, so no `odex_instructions`/`ambiguous_*` keys appear. They are not an
   ambiguity corpus.
 
-## Known limitation
+## Patching
 
-`patch` on a milestone input currently hits the same pre-existing NPE that affects
-legacy dex009/013 (`TypeId.isArray()` on a null value); it is not introduced by the
-milestone support. Convert to 035 first if you need to patch one of these files.
+Since 0.6.1, `patch` on a milestone input writes DEX035: `LegacyRewriter` turns the
+legacy instructions into modern ones, which the milestone writers cannot hold, and
+`version_from`/`version_to` report the change. Debug locals with no type, name or
+signature no longer stop the rewrite. 0.6.0 failed here with `invalid_dex` on any
+method that calls another.
 
 ## Pair with
 

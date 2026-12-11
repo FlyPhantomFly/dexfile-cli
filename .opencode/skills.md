@@ -43,7 +43,7 @@ Six skills: one library API reference, one format reference, and four corpus coo
 6. **[milestone-dex](skills/milestone-dex/SKILL.md)** — cookbook for
    `tests/milestone-dex/` (dex007, dex009 M2/M3, dex012, dex013 plus dey wrappers; 702 /
    2,259 / 3,001 / 3,007 / 3,008 classes). Covers reading, same-version round-trips,
-   conversion to modern, and the known patch limitation.
+   conversion to modern, and patching (written as DEX035).
 
 ## Local test corpora
 
