@@ -102,11 +102,11 @@ Not in git — copy them from the originals when you need them:
 
 Two of the bugs fixed in v0.1.4 (the stale `art` flag behind `withTargetApi`, and the
 `header_offset`-vs-`data_offset` mix-up) were calling-convention mistakes that this pack's
-`io-options.md` / `io.md` surface plainly. When working on `Commands.java`, start from the
+`io-options.md` / `io.md` surface plainly. When working on a `*Command` class, start from the
 relevant reference file instead of guessing at the API — that habit is what turned the
 "unreadable" test files into working reads.
 
-## Verified against the vendored jar — 2026-12-09 update
+## Verified against the jar — 2026-12-09, re-run on 2026-12-21 with v1.8.0
 
 Up to 0.6.3 the CLI's build **vendored upstream dev @ `5f12c35`** (since released as v1.8.0, which the build now takes from Maven Central; milestone dexes,
 lambda opcodes, version-aware `Opcode.candidates`). The current check against the jar
@@ -125,7 +125,7 @@ carriers, the six lambda opcodes, `Opcode.candidates`, the `SmaliIO.print*` fami
 name+params+return with only a `final` modifier differing (all
 `equals`/`hashCode`/`toString` on records — cosmetic).
 
-The CLI's library calls all exist in the vendored jar (it compiles against it) and are
+The CLI's library calls all exist in the jar (it compiles against it) and are
 covered by the pack — the option withers are documented once on the `DexOptions` base,
 `Dex.raw` and `DexRewriter.rewriteDex` in prose sections. The check is one-directional
 (doc → jar); the pack's "complete member lists" promise was not verified in reverse —
@@ -133,8 +133,7 @@ covered by the pack — the option withers are documented once on the `DexOption
 few hundred other members ride in non-signature tables, so don't treat the tables as
 exhaustive.
 
-What used to be **dev-branch-only vs the v1.7.0 pin** — and is now **part of the vendored
-`5f12c35` build**:
+What used to be **dev-branch-only vs the v1.7.0 pin** — and is now **part of v1.8.0**:
 
 | Where | Items |
 | --- | --- |

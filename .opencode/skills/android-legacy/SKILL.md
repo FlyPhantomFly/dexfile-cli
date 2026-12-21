@@ -48,7 +48,7 @@ dey006 odex --to 037      -> exit 4 invalid_dex, "cannot write opcode INVOKE_DIR
 ```
 
 The two flat dexes pass through `LegacyRewriter` automatically before any write
-(`toModernIfNeeded` in `Commands.java`), which is what makes a DEX037 output
+(`toModernIfNeeded` in `DexInput.java`), which is what makes a DEX037 output
 possible at all. `--era dalvik` is the cleaner pin for all four files: it locks the
 runtime family on read and write instead of guessing an api level, and `info --scan`
 reports the odex counts (82,959 / 98,498 for the dey pair) with no ambiguity — DEX009/013
