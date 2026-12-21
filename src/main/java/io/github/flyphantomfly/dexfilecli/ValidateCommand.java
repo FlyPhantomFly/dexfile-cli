@@ -1,0 +1,253 @@
+package io.github.flyphantomfly.dexfilecli;
+
+import com.v7878.dex.immutable.ClassDef;
+import com.v7878.dex.immutable.Dex;
+import com.v7878.dex.immutable.MethodDef;
+import com.v7878.dex.immutable.TypeId;
+import io.github.flyphantomfly.dexfilecli.Commands.UsageException;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static io.github.flyphantomfly.dexfilecli.DexInput.*;
+import static io.github.flyphantomfly.dexfilecli.DexOutput.*;
+import static io.github.flyphantomfly.dexfilecli.OdexGuard.*;
+
+/** The validate subcommand. */
+final class ValidateCommand {
+
+    private ValidateCommand() {
+    }
+
+    static Map<String, Object> validate(String input, Integer apiOverride, Integer maxIssues, String era) {
+        byte[] data = readFile(input);
+        ReadResult rr = readAny(data, apiOverride, era, true);
+        requireSingleDex(rr, "validate");
+        Dex dex = toModernIfNeeded(rr.version(), rr.dex());
+
+        // self-contained classpath: only this dex's own classes are known.
+        // A hierarchy that leaves the dex makes resolution non-determinable
+        // (Result.exact() == false) — those references are counted as
+        // unknown, never reported as broken.
+        Map<TypeId, ClassDef> byType = new LinkedHashMap<>();
+        for (ClassDef cls : dex.getClasses()) {
+            byType.putIfAbsent(cls.getType(), cls);
+        }
+        com.v7878.dex.analysis.ClassPath cp =
+                new com.v7878.dex.analysis.ClassPath(byType::get);
+
+        List<Object> issues = new ArrayList<>();
+        int cap = maxIssues != null ? maxIssues : 200;
+        if (cap <= 0) {
+            throw new UsageException("--max-issues must be positive");
+        }
+        int issueTotal = 0;
+        int classesChecked = 0;
+        int methodsAnalyzed = 0;
+        int duplicates = 0;
+
+        Set<TypeId> seenTypes = new java.util.HashSet<>();
+        for (ClassDef cls : dex.getClasses()) {
+            if (seenTypes.add(cls.getType())) {
+                continue;
+            }
+            duplicates++;
+            issueTotal++;
+            if (issues.size() < cap) {
+                issues.add(Json.obj("severity", "error", "kind", "duplicate_class",
+                        "class", cls.getType().getName(),
+                        "message", "class defined more than once"));
+            }
+        }
+
+        for (ClassDef cls : dex.getClasses()) {
+            classesChecked++;
+            String cname = cls.getType().getName();
+            if (cls.getSuperclass() != null && byType.containsKey(cls.getSuperclass())
+                    && byType.get(cls.getSuperclass()).isInterface()) {
+                issueTotal++;
+                if (issues.size() < cap) {
+                    issues.add(Json.obj("severity", "error", "kind", "super_is_interface",
+                            "class", cname,
+                            "message", "superclass " + cls.getSuperclass().getName()
+                                    + " is an interface"));
+                }
+            }
+            for (MethodDef m : cls.getMethods()) {
+                if (m.getImplementation() == null) {
+                    continue;
+                }
+                try {
+                    com.v7878.dex.analysis.AnalyzedMethod.analyze(
+                            cls.getType(), m,
+                            com.v7878.dex.analysis.AnalysisOptions.defaultOptions());
+                    methodsAnalyzed++;
+                } catch (com.v7878.dex.analysis.AnalysisException e) {
+                    issueTotal++;
+                    if (issues.size() < cap) {
+                        issues.add(Json.obj("severity", "error", "kind", "analysis_failed",
+                                "class", cname, "method", m.getName(),
+                                "descriptor", m.getProto().getDescriptor(),
+                                "message", String.valueOf(e.getMessage())));
+                    }
+                } catch (RuntimeException e) {
+                    issueTotal++;
+                    if (issues.size() < cap) {
+                        issues.add(Json.obj("severity", "warning", "kind", "analysis_skipped",
+                                "class", cname, "method", m.getName(),
+                                "message", String.valueOf(e.getMessage())));
+                    }
+                }
+            }
+        }
+
+        // Member-reference resolution for ids whose declaring class is in this
+        // dex. Only exact results are diagnostics: an inexact result means the
+        // hierarchy (usually the framework) leaves the classpath, so the real
+        // runtime could resolve it — counted as unknown, not broken.
+        int refsChecked = 0;
+        int refsResolved = 0;
+        int refsUnknown = 0;
+        int refErrors = 0;
+        References refs = new References(byType);
+        List<Object> notFound = new ArrayList<>();
+        int notFoundTotal = 0;
+        for (com.v7878.dex.immutable.MethodId mid : rr.cache().getMethods()) {
+            if (!byType.containsKey(mid.getDeclaringClass())) {
+                continue;
+            }
+            refsChecked++;
+            try {
+                var r = cp.resolveMethod(mid);
+                if (!r.exact()) {
+                    References.Lookup found = refs.lookup(mid);
+                    if (found == References.Lookup.MISSING) {
+                        refErrors++;
+                        issueTotal++;
+                        if (issues.size() < cap) {
+                            issues.add(Json.obj("severity", "error", "kind", "unresolved_method",
+                                    "class", mid.getDeclaringClass().getName(),
+                                    "method", mid.getName(),
+                                    "message", "NO_SUCH_METHOD: " + References.key(mid)
+                                            + " is declared nowhere in its hierarchy"));
+                        }
+                        continue;
+                    }
+                    refsUnknown++;
+                    if (found == References.Lookup.NOT_IN_FILE) {
+                        notFoundTotal++;
+                        if (notFound.size() < References.SAMPLE) {
+                            notFound.add(References.key(mid));
+                        }
+                    }
+                    continue;
+                }
+                if (r.error() == com.v7878.dex.analysis.ClassPath.ResolutionError.NONE) {
+                    refsResolved++;
+                    continue;
+                }
+                refErrors++;
+                issueTotal++;
+                if (issues.size() < cap) {
+                    issues.add(Json.obj("severity", "error", "kind", "unresolved_method",
+                            "class", mid.getDeclaringClass().getName(),
+                            "method", mid.getName(),
+                            "message", r.error() + (r.message() != null
+                                    ? ": " + r.message() : "")));
+                }
+            } catch (RuntimeException e) {
+                issueTotal++;
+                if (issues.size() < cap) {
+                    issues.add(Json.obj("severity", "warning", "kind", "resolution_skipped",
+                            "class", mid.getDeclaringClass().getName(), "method", mid.getName(),
+                            "message", String.valueOf(e.getMessage())));
+                }
+            }
+        }
+        for (com.v7878.dex.immutable.FieldId fid : rr.cache().getFields()) {
+            if (!byType.containsKey(fid.getDeclaringClass())) {
+                continue;
+            }
+            refsChecked++;
+            try {
+                var r = cp.resolveField(fid);
+                if (!r.exact()) {
+                    References.Lookup found = refs.lookup(fid);
+                    if (found == References.Lookup.MISSING) {
+                        refErrors++;
+                        issueTotal++;
+                        if (issues.size() < cap) {
+                            issues.add(Json.obj("severity", "error", "kind", "unresolved_field",
+                                    "class", fid.getDeclaringClass().getName(),
+                                    "field", fid.getName(),
+                                    "message", "NO_SUCH_FIELD: " + References.key(fid)
+                                            + " is declared nowhere in its hierarchy"));
+                        }
+                        continue;
+                    }
+                    refsUnknown++;
+                    if (found == References.Lookup.NOT_IN_FILE) {
+                        notFoundTotal++;
+                        if (notFound.size() < References.SAMPLE) {
+                            notFound.add(References.key(fid));
+                        }
+                    }
+                    continue;
+                }
+                if (r.error() == com.v7878.dex.analysis.ClassPath.ResolutionError.NONE) {
+                    refsResolved++;
+                    continue;
+                }
+                refErrors++;
+                issueTotal++;
+                if (issues.size() < cap) {
+                    issues.add(Json.obj("severity", "error", "kind", "unresolved_field",
+                            "class", fid.getDeclaringClass().getName(),
+                            "field", fid.getName(),
+                            "message", r.error() + (r.message() != null
+                                    ? ": " + r.message() : "")));
+                }
+            } catch (RuntimeException e) {
+                issueTotal++;
+                if (issues.size() < cap) {
+                    issues.add(Json.obj("severity", "warning", "kind", "resolution_skipped",
+                            "class", fid.getDeclaringClass().getName(), "field", fid.getName(),
+                            "message", String.valueOf(e.getMessage())));
+                }
+            }
+        }
+
+        boolean truncated = issueTotal > issues.size();
+        boolean ok = issueTotal == 0;
+        Map<String, Object> out = Json.obj(
+                "file", input,
+                "version", rr.version().name(),
+                "classes_checked", classesChecked,
+                "methods_analyzed", methodsAnalyzed,
+                "references_checked", refsChecked,
+                "references_resolved", refsResolved,
+                "references_unknown", refsUnknown,
+                "reference_errors", refErrors,
+                "missing_in_known_class", notFoundTotal,
+                "duplicate_classes", duplicates,
+                "issues_total", issueTotal,
+                "issues_shown", issues.size(),
+                "truncated", truncated,
+                "issues", issues,
+                "ok", ok,
+                "note", "self-contained classpath: references whose hierarchy leaves this dex "
+                        + "(framework classes) are counted as unknown, not flagged; "
+                        + "diagnostics from DexFile's ClassPath/analysis package — the "
+                        + "dex-level analog of smali_diagnostics");
+        if (notFoundTotal > 0) {
+            out.put("missing_in_known_class_sample", notFound);
+            out.put("missing_in_known_class_note", "the class is in this file and does not have the member; it is "
+                    + "either inherited from a class outside the file or a broken reference");
+        }
+        attachScan(out, scanModel(rr.dex(), rr.version(), rr.api(), era), false);
+        return out;
+    }
+}

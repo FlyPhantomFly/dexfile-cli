@@ -6,19 +6,19 @@ plugins {
 }
 
 group = "io.github.flyphantomfly"
-version = "0.6.3"
+version = "0.8.0-dev"
 
 repositories {
     mavenCentral()
 }
 
 dependencies {
-    // Vendored upstream dev @ 5f12c35 (released as v1.8.0: dex007/012 read+write,
-    // milestone writing, version-aware candidates) — see vendor/README.md;
-    // the revert to Maven pins is the next change.
-    implementation(files("vendor/DexFile-5f12c35.jar", "vendor/Smali-5f12c35.jar"))
-    // runtime deps the vendored POMs don't carry (files() deps resolve nothing transitively)
-    implementation("io.github.vova7878:AndroidMisc:v1.0.1")
+    implementation("io.github.vova7878:DexFile:v1.8.0")
+    // Smali's POM asks for the whole ANTLR tool (a 16 MB larger jar); running
+    // the generated parser needs only the runtime below.
+    implementation("io.github.vova7878:Smali:v1.8.0") {
+        exclude(group = "org.antlr", module = "antlr4")
+    }
     implementation("org.antlr:antlr4-runtime:4.13.2")
     testImplementation(platform("org.junit:junit-bom:5.10.2"))
     testImplementation("org.junit.jupiter:junit-jupiter")
@@ -26,7 +26,7 @@ dependencies {
 }
 
 tasks.processResources {
-    val build = mapOf("version" to project.version.toString(), "dexfile" to "5f12c35")
+    val build = mapOf("version" to project.version.toString(), "dexfile" to "v1.8.0")
     inputs.properties(build)
     filesMatching("**/build.properties") { expand(build) }
 }

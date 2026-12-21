@@ -8,7 +8,7 @@ verbatim below and rides inside the jar under this path.
 
 | Component | Version | License | Source |
 | --- | --- | --- | --- |
-| DexFile / Smali / AndroidMisc (com.v7878) | vendored snapshot `5f12c35`, AndroidMisc v1.0.1 | MIT | https://github.com/vova7878 (see `vendor/README.md`) |
+| DexFile / Smali / AndroidMisc (com.v7878) | DexFile and Smali v1.8.0, AndroidMisc v1.0.1 | MIT | https://github.com/vova7878 |
 | antlr4-runtime (org.antlr) | 4.13.2 | BSD 3-Clause | https://www.antlr.org — https://github.com/antlr/antlr4 |
 
 ## antlr4-runtime 4.13.2 — BSD 3-Clause License

@@ -3,7 +3,6 @@ build/
 tests/
 *.jar
 !gradle/wrapper/gradle-wrapper.jar
-!vendor/*.jar
 
 # local agent context
 CLAUDE.md

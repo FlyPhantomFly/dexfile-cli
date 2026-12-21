@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests and reproducible jar
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Test and build
+        run: |
+          sh gradlew test shadowJar --console=plain
+          sha256sum build/libs/dexfile-cli.jar | tee first.sha256
+      - name: Rebuild from clean and compare
+        run: |
+          sh gradlew clean shadowJar --no-build-cache --console=plain
+          sha256sum -c first.sha256
+      - name: The jar runs
+        run: java -jar build/libs/dexfile-cli.jar --version

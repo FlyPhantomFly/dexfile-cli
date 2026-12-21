@@ -14,8 +14,8 @@ the repo, so each corpus skill says where its files come from.
 Six skills: one library API reference, one format reference, and four corpus cookbooks.
 
 1. **[dexfile](skills/dexfile/SKILL.md)** — a reference skill for
-   [DexFile](https://github.com/vova7878/DexFile) (the vendored upstream `dev` build
-   @ `5f12c35`, pinned in `build.gradle.kts` — milestone dexes, lambda opcodes,
+   [DexFile](https://github.com/vova7878/DexFile) (v1.8.0 from Maven Central,
+   pinned in `build.gradle.kts` — milestone dexes, lambda opcodes,
    version-aware `Opcode.candidates`). It maps the library's public API: 180 documented
    types (138 top-level) across 11 packages, one question per file, complete member lists.
    Entry point: `skills/dexfile/SKILL.md`.
@@ -108,7 +108,7 @@ relevant reference file instead of guessing at the API — that habit is what tu
 
 ## Verified against the vendored jar — 2026-12-09 update
 
-The CLI's build **vendors upstream dev @ `5f12c35`** (unreleased; milestone dexes,
+Up to 0.6.3 the CLI's build **vendored upstream dev @ `5f12c35`**, since released as v1.8.0, which the build now takes from Maven Central ( milestone dexes,
 lambda opcodes, version-aware `Opcode.candidates`). The current check against the jar
 built from this repo reports **2,020 of 2,020 documented signatures exact across 180
 types** (0 mismatches). The verifier now also walks each type's supertypes and
