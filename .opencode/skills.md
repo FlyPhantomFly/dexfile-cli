@@ -108,7 +108,7 @@ relevant reference file instead of guessing at the API — that habit is what tu
 
 ## Verified against the vendored jar — 2026-12-09 update
 
-Up to 0.6.3 the CLI's build **vendored upstream dev @ `5f12c35`**, since released as v1.8.0, which the build now takes from Maven Central ( milestone dexes,
+Up to 0.6.3 the CLI's build **vendored upstream dev @ `5f12c35`** (since released as v1.8.0, which the build now takes from Maven Central; milestone dexes,
 lambda opcodes, version-aware `Opcode.candidates`). The current check against the jar
 built from this repo reports **2,020 of 2,020 documented signatures exact across 180
 types** (0 mismatches). The verifier now also walks each type's supertypes and
