@@ -117,9 +117,15 @@ final class DexOutput {
     static ReadResult writeDex(String path, WriteOptions opts, Dex dex, DexVersion version,
                                  List<String> ambiguousOps, List<Integer> ambiguousBytes,
                                  String command) {
-        byte[] out;
+        return writeVerifiedDex(path, encodeDex(opts, List.of(dex), ambiguousOps, ambiguousBytes, command), command);
+    }
+
+    /** The bytes of one dex, or of a container when the target version is one and there are several. */
+    static byte[] encodeDex(WriteOptions opts, List<Dex> parts, List<String> ambiguousOps,
+                            List<Integer> ambiguousBytes, String command) {
         try {
-            out = DexIO.write(opts, dex);
+            return parts.size() == 1 ? DexIO.write(opts, parts.get(0))
+                    : DexIO.writeDexContainer(opts, parts.toArray(new Dex[0]));
         } catch (IllegalArgumentException e) {
             String msg = String.valueOf(e.getMessage());
             if (msg.contains("Constraints for opcode")) {
@@ -157,7 +163,6 @@ final class DexOutput {
             }
             throw e;
         }
-        return writeVerifiedDex(path, out, command);
     }
 
     /**
@@ -186,24 +191,14 @@ final class DexOutput {
         }
         ReadResult readBack;
         try {
-            readBack = readAny(written, null, null, true);
+            readBack = readBack(written, command, path).get(0);
         } catch (RuntimeException e) {
             try {
                 Files.deleteIfExists(staging);
             } catch (IOException ignored) {
                 // as above
             }
-            String what = command != null ? command : "write";
-            if (e instanceof DexIO.NotADexFile) {
-                throw new DexIO.NotADexFile("the " + what + " output does not read back ("
-                        + e.getMessage() + ") — no output was written to '" + dest + "'");
-            }
-            if (e instanceof DexIO.InvalidDexFile) {
-                throw new DexIO.InvalidDexFile("the " + what + " output does not read back ("
-                        + e.getMessage() + ") — no output was written to '" + dest + "'");
-            }
-            throw new UsageException("the " + what + " output does not read back ("
-                    + e.getMessage() + ") — no output was written to '" + dest + "'");
+            throw e;
         }
         try {
             try {
@@ -222,6 +217,23 @@ final class DexOutput {
                     + e.getMessage());
         }
         return readBack;
+    }
+
+    /** Every dex in *bytes*, read deeply; a write that does not read back is an error. */
+    static List<ReadResult> readBack(byte[] bytes, String command, String path) {
+        try {
+            return readParts(bytes, null, null, true);
+        } catch (RuntimeException e) {
+            String message = "the " + (command != null ? command : "write") + " output does not read back ("
+                    + e.getMessage() + ") — no output was written to '" + path + "'";
+            if (e instanceof DexIO.NotADexFile) {
+                throw new DexIO.NotADexFile(message);
+            }
+            if (e instanceof DexIO.InvalidDexFile) {
+                throw new DexIO.InvalidDexFile(message);
+            }
+            throw new UsageException(message);
+        }
     }
 
     /** {@code Lcom/x/Foo;} as smali prints it, or {@code com.x.Foo}: both name the class. */

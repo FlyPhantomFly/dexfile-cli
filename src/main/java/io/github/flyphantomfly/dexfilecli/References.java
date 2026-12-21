@@ -113,22 +113,26 @@ final class References {
         return leaves ? Lookup.NOT_IN_FILE : Lookup.MISSING;
     }
 
-    /** Every member reference of a dex that its own classes should hold and do not. */
-    static Set<String> notFound(List<ClassDef> classes, DexIO.DexReaderCache ids) {
+    /** Every member reference that the classes of these dexes should hold and do not. */
+    static Set<String> notFound(List<DexIO.DexReaderCache> dexes) {
         Map<TypeId, ClassDef> byType = new HashMap<>();
-        for (ClassDef cls : classes) {
-            byType.putIfAbsent(cls.getType(), cls);
+        for (DexIO.DexReaderCache dex : dexes) {
+            for (ClassDef cls : dex.getClasses()) {
+                byType.putIfAbsent(cls.getType(), cls);
+            }
         }
         References refs = new References(byType);
         Set<String> out = new TreeSet<>();
-        for (MethodId id : ids.getMethods()) {
-            if (byType.containsKey(id.getDeclaringClass()) && refs.lookup(id) != Lookup.FOUND) {
-                out.add(key(id));
+        for (DexIO.DexReaderCache ids : dexes) {
+            for (MethodId id : ids.getMethods()) {
+                if (byType.containsKey(id.getDeclaringClass()) && refs.lookup(id) != Lookup.FOUND) {
+                    out.add(key(id));
+                }
             }
-        }
-        for (FieldId id : ids.getFields()) {
-            if (byType.containsKey(id.getDeclaringClass()) && refs.lookup(id) != Lookup.FOUND) {
-                out.add(key(id));
+            for (FieldId id : ids.getFields()) {
+                if (byType.containsKey(id.getDeclaringClass()) && refs.lookup(id) != Lookup.FOUND) {
+                    out.add(key(id));
+                }
             }
         }
         return out;

@@ -1,13 +1,17 @@
 package io.github.flyphantomfly.dexfilecli;
 
 import com.v7878.dex.ReferenceType;
+import com.v7878.dex.immutable.Annotation;
 import com.v7878.dex.immutable.ClassDef;
+import com.v7878.dex.immutable.Dex;
 import com.v7878.dex.immutable.FieldDef;
 import com.v7878.dex.immutable.FieldId;
 import com.v7878.dex.immutable.MethodDef;
 import com.v7878.dex.immutable.MethodId;
 import com.v7878.dex.immutable.ProtoId;
 import com.v7878.dex.immutable.TypeId;
+import com.v7878.dex.immutable.value.EncodedString;
+import com.v7878.dex.immutable.value.EncodedValue;
 import com.v7878.dex.rewriter.DexRewriter;
 import com.v7878.dex.smali.SmaliIO;
 import io.github.flyphantomfly.dexfilecli.Commands.UsageException;
@@ -27,7 +31,7 @@ import static io.github.flyphantomfly.dexfilecli.DexOutput.*;
 import static io.github.flyphantomfly.dexfilecli.OdexGuard.*;
 
 final class OpRewriter extends DexRewriter {
-    private final List<Map<String, Object>> ops;
+
     // F-16: matched counts per OP INDEX (the map keyed by op TYPE made
     // two same-type ops share one count — the second of two
     // replace-const-string ops could never report 0). Identity keys:
@@ -44,16 +48,32 @@ final class OpRewriter extends DexRewriter {
     /** class rename map: old dotted name → new dotted name (C1). */
     private final Map<String, String> classRenames = new LinkedHashMap<>();
 
+    private final Map<String, List<Map<String, Object>>> opsByType = new HashMap<>();
+    private final RenamePlan plan;
+    /** The classes and methods the add ops carry. */
+    final Map<Map<String, Object>, ClassDef> added = new IdentityHashMap<>();
+    private final Map<Map<String, Object>, MethodDef> newMethods = new IdentityHashMap<>();
+    /** Per op, the methods and classes it changed something in, by their input names. */
+    final Map<Map<String, Object>, Set<String>> affected = new IdentityHashMap<>();
+    /** Per replace-const-string op, its matches in code, static values and annotations. */
+    final Map<Map<String, Object>, Map<String, Integer>> stringPlaces = new IdentityHashMap<>();
+    /** Set by anything that makes the output differ from the input; the caller resets it per dex. */
+    boolean changed;
+    private String currentMember = "";
+    private int inAnnotation;
+    private boolean inStaticValue;
+
     /** The dotted names of the classes the input defines. */
     private final Set<String> inputClasses = new HashSet<>();
 
     OpRewriter(List<Map<String, Object>> ops, List<ClassDef> classes) {
-        this.ops = ops;
+
         for (ClassDef cls : classes) {
             inputClasses.add(cls.getType().getName());
         }
         for (int i = 0; i < ops.size(); i++) {
             opIndexOf.put(ops.get(i), i);
+            opsByType.computeIfAbsent(String.valueOf(ops.get(i).get("op")), k -> new ArrayList<>()).add(ops.get(i));
         }
         for (Map<String, Object> op : ops) {
             if ("rename".equals(op.get("op")) && "class".equals(op.get("target"))) {
@@ -66,7 +86,38 @@ final class OpRewriter extends DexRewriter {
                 }
             }
         }
+        plan = new RenamePlan(classes);
+        for (Map<String, Object> op : opsOf("rename")) {
+            String target = String.valueOf(op.get("target"));
+            for (String owner : "class".equals(target) ? Set.<String>of() : inputClasses) {
+                if (classHit(op, owner)) {
+                    String name = String.valueOf(op.get("name"));
+                    String desc = (String) op.get("descriptor");
+                    String to = String.valueOf(op.get("new_name"));
+                    if ("method".equals(target)) {
+                        plan.addMethod(op, owner, name, desc, to);
+                    } else {
+                        plan.addField(op, owner, name, desc, to);
+                    }
+                }
+            }
+        }
+        plan.check();
+        for (Map<String, Object> op : opsOf("add-class")) {
+            added.put(op, parse("add-class", () -> SmaliIO.parseClass(String.valueOf(op.get("smali")))));
+        }
+        for (Map<String, Object> op : opsOf("add-method")) {
+            newMethods.put(op, parse("add-method", () -> SmaliIO.parseMethod(String.valueOf(op.get("smali")).strip())));
+        }
         refuseCollisions(classes);
+    }
+
+    private static <T> T parse(String type, java.util.function.Supplier<T> parser) {
+        try {
+            return parser.get();
+        } catch (RuntimeException e) {
+            throw new UsageException(type + " smali parse failed: " + e.getMessage());
+        }
     }
 
     /**
@@ -78,6 +129,9 @@ final class OpRewriter extends DexRewriter {
         Map<String, String> taken = new HashMap<>();
         for (ClassDef cls : classes) {
             String from = cls.getType().getName();
+            if (isDeleted(from)) {
+                continue;
+            }
             String other = taken.putIfAbsent(retargetClass(from), from);
             if (other != null && !other.equals(from)) {
                 throw new UsageException("rename would give two classes the name '"
@@ -85,7 +139,8 @@ final class OpRewriter extends DexRewriter {
             }
             Set<String> methods = new HashSet<>();
             for (MethodDef m : cls.getMethods()) {
-                String sig = renamedMember("method", from, m.getName()) + m.getProto().getDescriptor();
+                String sig = newName(plan.method(from, m.getName(),
+                        m.getProto().getDescriptor()), m.getName()) + m.getProto().getDescriptor();
                 if (!methods.add(sig)) {
                     throw new UsageException("rename would give class '" + from
                             + "' two methods '" + sig + "'");
@@ -93,24 +148,35 @@ final class OpRewriter extends DexRewriter {
             }
             Set<String> fields = new HashSet<>();
             for (FieldDef f : cls.getFields()) {
-                String sig = renamedMember("field", from, f.getName()) + ":" + f.getType().getDescriptor();
+                String sig = newName(plan.field(from, f.getName(),
+                        f.getType().getDescriptor()), f.getName()) + ":" + f.getType().getDescriptor();
                 if (!fields.add(sig)) {
                     throw new UsageException("rename would give class '" + from
                             + "' two fields '" + sig + "'");
                 }
             }
         }
-    }
-
-    /** The name member *name* of class *owner* has after this pass's renames. */
-    private String renamedMember(String target, String owner, String name) {
-        String out = name;
-        for (Map<String, Object> op : opsOf("rename")) {
-            if (target.equals(op.get("target")) && classHit(op, owner) && matches(op, "name", name)) {
-                out = String.valueOf(op.get("new_name"));
+        for (ClassDef cls : added.values()) {
+            String name = cls.getType().getName();
+            String other = taken.putIfAbsent(name, name);
+            if (other != null) {
+                throw new UsageException("add-class: the input already has a class '" + name + "'");
             }
         }
-        return out;
+    }
+
+    private static String newName(RenamePlan.Target target, String name) {
+        return target == null ? name : target.newName();
+    }
+
+    private boolean isDeleted(String owner) {
+        return opsOf("delete-class").stream().anyMatch(op -> classHit(op, owner));
+    }
+
+    /** An op's optional descriptor picks one overload. */
+    private static boolean descriptorHit(Map<String, Object> op, String descriptor) {
+        Object wanted = op.get("descriptor");
+        return wanted == null || wanted.equals(descriptor);
     }
 
     /**
@@ -130,7 +196,9 @@ final class OpRewriter extends DexRewriter {
         // One step, like every type reference: all renames of a pass apply to
         // the names the input has. Following the chain looped forever on a
         // swap and sent A's callers to C for A->B, B->C.
-        return classRenames.getOrDefault(name, name);
+        String to = classRenames.getOrDefault(name, name);
+        changed |= !to.equals(name);
+        return to;
     }
 
     /** The descriptor form of retargetClass: Lcom/poc/B; → Lcom/poc/B2;. */
@@ -148,6 +216,25 @@ final class OpRewriter extends DexRewriter {
         Integer idx = opIndexOf.get(op);
         if (idx != null) {
             matchedByOp.merge(op, 1, Integer::sum);
+            changed = true;
+            String owner = currentClass.get();
+            affected.computeIfAbsent(op, k -> new java.util.LinkedHashSet<>())
+                    .add(currentMember.isEmpty() ? owner : owner + "->" + currentMember);
+        }
+    }
+
+    /** Adds what an op did beyond its match count to its result row. */
+    void report(Map<String, Object> op, Map<String, Object> row) {
+        if (stringPlaces.containsKey(op)) {
+            row.put("matched_in", new LinkedHashMap<>(stringPlaces.get(op)));
+        }
+        if (plan.alsoRenamed.containsKey(op)) {
+            row.put("also_renamed", plan.alsoRenamed.get(op));
+        }
+        if (plan.outside.containsKey(op)) {
+            row.put("outside_hierarchy", new ArrayList<>(plan.outside.get(op)));
+            row.put("outside_note", "these classes are not in the input: if one of them declares the method, "
+                    + "the renamed one no longer overrides it");
         }
     }
 
@@ -156,28 +243,46 @@ final class OpRewriter extends DexRewriter {
     }
 
     private List<Map<String, Object>> opsOf(String type) {
-        List<Map<String, Object>> out = new ArrayList<>();
-        for (Map<String, Object> op : ops) {
-            if (type.equals(op.get("op"))) {
-                out.add(op);
-            }
-        }
-        return out;
+        return opsByType.getOrDefault(type, List.of());
     }
 
     @Override
     public Object rewriteReference(ReferenceType type, Object value) {
         Object result = super.rewriteReference(type, value);
-        if (type == ReferenceType.STRING) {
-            for (Map<String, Object> op : opsOf("replace-const-string")) {
-                String old = String.valueOf(op.get("old"));
-                if (old.equals(result)) {
-                    result = String.valueOf(op.get("new"));
-                    bump(op);
-                }
+        return type == ReferenceType.STRING ? replaceString((String) result, "code") : result;
+    }
+
+    private String replaceString(String value, String place) {
+        String result = value;
+        for (Map<String, Object> op : opsOf("replace-const-string")) {
+            if (op.get("old").equals(result)
+                    && (!place.equals("annotations") || Boolean.TRUE.equals(op.get("annotations")))) {
+                result = String.valueOf(op.get("new"));
+                bump(op);
+                stringPlaces.computeIfAbsent(op, k -> new java.util.TreeMap<>()).merge(place, 1, Integer::sum);
             }
         }
         return result;
+    }
+
+    @Override
+    public EncodedValue rewriteEncodedValue(EncodedValue value) {
+        if (value instanceof EncodedString s) {
+            // a call site's own arguments are code; a static field's initial value never was one of its uses
+            return EncodedString.of(replaceString(s.getValue(),
+                    inAnnotation > 0 ? "annotations" : inStaticValue ? "static_values" : "code"));
+        }
+        return super.rewriteEncodedValue(value);
+    }
+
+    @Override
+    public Annotation rewriteAnnotation(Annotation value) {
+        inAnnotation++;
+        try {
+            return super.rewriteAnnotation(value);
+        } finally {
+            inAnnotation--;
+        }
     }
 
     @Override
@@ -227,12 +332,19 @@ final class OpRewriter extends DexRewriter {
         // the parameter and return types follow class renames like the
         // definition's do, or the call no longer matches it
         ProtoId proto = rewriteProtoId(value.getProto());
+        String owner = value.getDeclaringClass().getName();
+        RenamePlan.Target renamed = plan.method(owner, value.getName(), value.getProto().getDescriptor());
+        if (renamed != null) {
+            // C1: the declaring class must be the RENAMED class, or the
+            // call site points at a class that no longer exists
+            result = MethodId.of(retargetClass(value.getDeclaringClass()), renamed.newName(), proto);
+            bump(renamed.op());
+        }
         for (Map<String, Object> op : opsOf("rename")) {
-            if ("method".equals(op.get("target"))
-                    && classHit(op, value.getDeclaringClass().getName())
-                    && matches(op, "name", value.getName())) {
-                // C1: the declaring class must be the RENAMED class, or the
-                // call site points at a class that no longer exists
+            // the class is in another dex: only the name the reference gives is known
+            if ("method".equals(op.get("target")) && !plan.defines(owner) && classHit(op, owner)
+                    && matches(op, "name", value.getName())
+                    && descriptorHit(op, value.getProto().getDescriptor())) {
                 result = MethodId.of(retargetClass(value.getDeclaringClass()),
                         String.valueOf(op.get("new_name")), proto);
                 bump(op);
@@ -240,7 +352,8 @@ final class OpRewriter extends DexRewriter {
         }
         for (Map<String, Object> op : opsOf("retarget-invoke")) {
             if (classHit(op, value.getDeclaringClass().getName())
-                    && matches(op, "name", value.getName())) {
+                    && matches(op, "name", value.getName())
+                    && descriptorHit(op, value.getProto().getDescriptor())) {
                 // retarget-invoke's to_class resolves through class renames too
                 result = MethodId.of(retargetClass(
                         TypeId.ofName(String.valueOf(op.get("to_class")))),
@@ -261,11 +374,17 @@ final class OpRewriter extends DexRewriter {
     public FieldId rewriteFieldId(FieldId value) {
         FieldId result = value;
         TypeId type = rewriteTypeId(value.getType());
+        String owner = value.getDeclaringClass().getName();
+        RenamePlan.Target renamed = plan.field(owner, value.getName(), value.getType().getDescriptor());
+        if (renamed != null) {
+            // C1: the declaring class must be the RENAMED class
+            result = FieldId.of(retargetClass(value.getDeclaringClass()), renamed.newName(), type);
+            bump(renamed.op());
+        }
         for (Map<String, Object> op : opsOf("rename")) {
-            if ("field".equals(op.get("target"))
-                    && classHit(op, value.getDeclaringClass().getName())
-                    && matches(op, "name", value.getName())) {
-                // C1: the declaring class must be the RENAMED class
+            if ("field".equals(op.get("target")) && !plan.defines(owner) && classHit(op, owner)
+                    && matches(op, "name", value.getName())
+                    && descriptorHit(op, value.getType().getDescriptor())) {
                 result = FieldId.of(retargetClass(value.getDeclaringClass()),
                         String.valueOf(op.get("new_name")), type);
                 bump(op);
@@ -280,25 +399,32 @@ final class OpRewriter extends DexRewriter {
 
     @Override
     public MethodDef rewriteMethodDef(MethodDef value) {
+        currentMember = CodeWalk.signature(value);
+        try {
+            return rewriteMethod(value);
+        } finally {
+            currentMember = "";
+        }
+    }
+
+    private MethodDef rewriteMethod(MethodDef value) {
         MethodDef result = super.rewriteMethodDef(value);
         // C1: the DEFINITION must be renamed too — rewriteMethodId only
         // touches the id tables, leaving the method's own name behind
         // (reproduced: outline com.poc.B2 still showed foo after matched:3)
         String originalClass = currentClass.get();
-        for (Map<String, Object> op : opsOf("rename")) {
-            if ("method".equals(op.get("target"))
-                    && classHit(op, originalClass)
-                    && matches(op, "name", value.getName())) {
-                result = MethodDef.unchecked(String.valueOf(op.get("new_name")),
-                        result.getReturnType(), result.getParameters(), result.getAccessFlags(),
-                        result.getHiddenApiFlags(), result.getImplementation(),
-                        result.getAnnotations());
-                bump(op);
-            }
+        String descriptor = value.getProto().getDescriptor();
+        RenamePlan.Target renamed = plan.method(originalClass, value.getName(), descriptor);
+        if (renamed != null) {
+            result = MethodDef.unchecked(renamed.newName(),
+                    result.getReturnType(), result.getParameters(), result.getAccessFlags(),
+                    result.getHiddenApiFlags(), result.getImplementation(),
+                    result.getAnnotations());
+            bump(renamed.op());
         }
         for (Map<String, Object> op : opsOf("flip-flags")) {
             if (op.containsKey("method") && classHit(op, ownerName())
-                    && matches(op, "method", value.getName())) {
+                    && matches(op, "method", value.getName()) && descriptorHit(op, descriptor)) {
                 // F-18: fold over result's flags — a second flip op
                 // on the same method started from the ORIGINAL flags
                 // and undid the first (clear FINAL then set STATIC
@@ -311,7 +437,8 @@ final class OpRewriter extends DexRewriter {
             }
         }
         for (Map<String, Object> op : opsOf("replace-method-body")) {
-            if (classHit(op, ownerName()) && matches(op, "method", value.getName())) {
+            if (classHit(op, ownerName()) && matches(op, "method", value.getName())
+                    && descriptorHit(op, descriptor)) {
                 try {
                     String body = String.valueOf(op.get("smali")).strip();
                     // N2: a full ".method … .end method" block is accepted
@@ -382,27 +509,43 @@ final class OpRewriter extends DexRewriter {
                 }
             }
         }
+        for (Map<String, Object> op : opsOf("return-constant")) {
+            if (classHit(op, ownerName()) && matches(op, "method", value.getName())
+                    && descriptorHit(op, descriptor)) {
+                result = ConstantBody.apply(result, op);
+                bump(op);
+            }
+        }
         return result;
     }
 
     @Override
     public FieldDef rewriteFieldDef(FieldDef value) {
+        currentMember = value.getName();
+        inStaticValue = true;
+        try {
+            return rewriteField(value);
+        } finally {
+            currentMember = "";
+            inStaticValue = false;
+        }
+    }
+
+    private FieldDef rewriteField(FieldDef value) {
         FieldDef result = super.rewriteFieldDef(value);
         // C1: the DEFINITION must be renamed too
         String originalClass = currentClass.get();
-        for (Map<String, Object> op : opsOf("rename")) {
-            if ("field".equals(op.get("target"))
-                    && classHit(op, originalClass)
-                    && matches(op, "name", value.getName())) {
-                result = FieldDef.of(String.valueOf(op.get("new_name")), result.getType(),
-                        result.getAccessFlags(), result.getHiddenApiFlags(),
-                        result.getInitialValue(), result.getAnnotations());
-                bump(op);
-            }
+        RenamePlan.Target renamed = plan.field(originalClass, value.getName(), value.getType().getDescriptor());
+        if (renamed != null) {
+            result = FieldDef.of(renamed.newName(), result.getType(),
+                    result.getAccessFlags(), result.getHiddenApiFlags(),
+                    result.getInitialValue(), result.getAnnotations());
+            bump(renamed.op());
         }
         for (Map<String, Object> op : opsOf("flip-flags")) {
             if (op.containsKey("field") && classHit(op, ownerName())
-                    && matches(op, "field", value.getName())) {
+                    && matches(op, "field", value.getName())
+                    && descriptorHit(op, value.getType().getDescriptor())) {
                 // F-18: fold over result's flags — starting from
                 // value's made the second op on the same field undo
                 // the first
@@ -418,10 +561,56 @@ final class OpRewriter extends DexRewriter {
 
     private final ThreadLocal<String> currentClass = ThreadLocal.withInitial(() -> "");
 
+    /** One dex of the input: deletions, the rewrite, and the classes the add ops put in it. */
+    Dex rewriteUnit(DexUnit unit, Dex source, boolean first) {
+        changed = false;
+        List<ClassDef> out = new ArrayList<>();
+        for (ClassDef cls : source.getClasses()) {
+            currentClass.set(cls.getType().getName());
+            boolean delete = false;
+            for (Map<String, Object> op : opsOf("delete-class")) {
+                if (classHit(op, cls.getType().getName())) {
+                    bump(op);
+                    delete = true;
+                }
+            }
+            if (!delete) {
+                out.add(rewriteClassDef(cls));
+            }
+        }
+        for (var e : added.entrySet()) {
+            Object dex = e.getKey().get("dex");
+            if (dex == null ? first : dex.equals(unit.dex()) || dex.equals(unit.entry())) {
+                currentClass.set(e.getValue().getType().getName());
+                bump(e.getKey());
+                out.add(e.getValue());
+            }
+        }
+        return Dex.raw(out);
+    }
+
     @Override
     public ClassDef rewriteClassDef(ClassDef value) {
         currentClass.set(value.getType().getName());
         ClassDef result = super.rewriteClassDef(value);
+        for (Map<String, Object> op : opsOf("add-method")) {
+            if (classHit(op, value.getType().getName())) {
+                MethodDef method = newMethods.get(op);
+                for (MethodDef m : result.getMethods()) {
+                    if (CodeWalk.signature(m).equals(CodeWalk.signature(method))) {
+                        throw new UsageException("add-method: class '" + ownerName() + "' already has '"
+                                + CodeWalk.signature(m) + "' — use replace-method-body");
+                    }
+                }
+                List<MethodDef> methods = new ArrayList<>();
+                result.getMethods().forEach(methods::add);
+                methods.add(method);
+                result = ClassDef.of(result.getType(), result.getAccessFlags(), result.getSuperclass(),
+                        result.getInterfaces(), result.getSourceFile(), result.getFields(),
+                        methods, result.getAnnotations());
+                bump(op);
+            }
+        }
         for (Map<String, Object> op : opsOf("flip-flags")) {
             if (!op.containsKey("method") && !op.containsKey("field")
                     && classHit(op, value.getType().getName())) {
@@ -474,7 +663,7 @@ final class OpRewriter extends DexRewriter {
         return flags;
     }
 
-    private static int flagValue(String name) {
+    static int flagValue(String name) {
         try {
             if (name.toLowerCase(Locale.ROOT).startsWith("0x")) {
                 return (int) Long.parseLong(name.substring(2), 16);

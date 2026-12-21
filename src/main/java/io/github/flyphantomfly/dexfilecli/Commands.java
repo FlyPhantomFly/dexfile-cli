@@ -62,8 +62,9 @@ final class Commands {
         return MergeCommand.merge(inputs, outPath, apiOverride, era, allowAmbiguous, allowCdex);
     }
 
-    static Map<String, Object> patch(String input, String opsPath, String outPath, Integer apiOverride, String era, boolean allowAmbiguous) {
-        return PatchCommand.patch(input, opsPath, outPath, apiOverride, era, allowAmbiguous);
+    static Map<String, Object> patch(String input, String opsPath, String outPath, Integer apiOverride, String era,
+                                     boolean allowAmbiguous) {
+        return PatchCommand.patch(input, opsPath, outPath, apiOverride, era, allowAmbiguous, false);
     }
 
     static Set<Integer> ambiguousBytes(DexVersion version) {

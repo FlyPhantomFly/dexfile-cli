@@ -33,23 +33,37 @@ public final class Main {
               dexfile-cli info <dex|container|vdex> [--api N] [--classes] [--limit N]
               dexfile-cli extract <apk|dex|vdex> [--out DIR] [--api N] [--max-entry-mb N]
               dexfile-cli convert <in> --to 007|009|012|013|035|036|037|038|039|040|041|cdex001 [--out PATH] [--api N]
-              dexfile-cli patch <dex> --ops <ops.json> [--out PATH] [--api N]
+              dexfile-cli patch <dex|container|apk> --ops <ops.json> [--out PATH|DIR] [--dry-run] [--api N]
               dexfile-cli assemble <smali_file> [--out PATH] [--api N]
               dexfile-cli split <dex> [--out DIR] [--api N]
-              dexfile-cli outline <dex> --class <dotted class name> [--api N]
-              dexfile-cli validate <dex> [--max-issues N] [--api N]
+              dexfile-cli outline <dex|container|apk> --class <dotted class name> [--api N]
+              dexfile-cli validate <dex|container|apk> [--max-issues N] [--api N]
               dexfile-cli merge <dex...> [--out PATH] [--api N] [--allow-cdex]
+              dexfile-cli disassemble <dex|container|apk> --class C [--method M [--descriptor D]] [--out PATH]
+              dexfile-cli xrefs <dex|container|apk> --class C[,C2...] [--method M | --field F] [--descriptor D] [--limit N]
+                          or: --string S
+              dexfile-cli strings <dex|container|apk> [--regex R] [--usage] [--limit N]
+              dexfile-cli methods <dex|container|apk> [--class-filter S] [--method-filter S] [--flag NATIVE] [--calls] [--limit N]
               dexfile-cli version
 
             global flags (usable on any subcommand):
               --api N                     pin the target-API interpretation (read + write); must be >= 1
               --era dalvik|art            pin the runtime era on read + write
-              --limit N                   info --classes listing cap; must be >= 0
+              --limit N                   listing cap (info --classes 100, xrefs/strings/methods 200)
               --out DIR|PATH              output location
               --to VERSION                convert target version (007-041 or cdex001;
                                           milestones round-trip their own version only)
               --ops FILE                  patch ops file
-              --class NAME                outline class filter (dotted)
+              --class NAME                the class, dotted or as a descriptor
+              --method NAME, --field NAME the member (disassemble, xrefs)
+              --descriptor D              one overload, e.g. (I)V, or a field's type
+              --string S                  xrefs: an exact string
+              --regex R                   strings: a Java regex, matched anywhere in the string
+              --usage                     strings: only strings in use, with the methods that use them
+              --class-filter, --method-filter S  methods: part of the class or method name
+              --flag NAME                 methods: only those with this access flag
+              --calls                     methods: add callers and callees
+              --dry-run                   patch: report matches and affected methods, write nothing
               --max-issues N              validate issue cap; must be >= 1
               --max-entry-mb N            extract per-entry size cap in MiB (default 256; 0 disables)
               --args-file FILE            UTF-8 JSON array of args replacing the argument list
@@ -71,6 +85,12 @@ public final class Main {
               {"op": "replace-method-body", "class": "a.b.C", "method": "m",
                      "smali": "<body fragment, or a full .method block whose header names
                                the method's own name(params)return; flags are preserved>"}
+              {"op": "return-constant", "class": "a.b.C", "method": "m", "value": true}
+              {"op": "add-method", "class": "a.b.C", "smali": "<a full .method block>"}
+              {"op": "add-class", "smali": "<a full class>", ["dex": "classes2.dex"]}
+              {"op": "delete-class", "class": "a.b.C"}
+              every op on a method or field takes an optional "descriptor" to pick one overload;
+              replace-const-string takes "annotations": true to reach annotation values too
             """;
 
     record FlagSpec(String name, boolean takesValue) {
@@ -81,7 +101,8 @@ public final class Main {
      * bound together by CliFlagsInventoryTest). */
     static final List<String> SUBCOMMANDS = List.of(
             "info", "extract", "convert", "patch", "assemble",
-            "split", "outline", "validate", "merge", "version");
+            "split", "outline", "validate", "merge",
+            "disassemble", "xrefs", "strings", "methods", "version");
 
     /** The declared flags: exactly the ones Main reads today, plus --max-entry-mb (A1) and --args-file (A5). */
     // package-private for CliFlagsInventoryTest (the wrapper<jar> contract)
@@ -96,6 +117,17 @@ public final class Main {
             new FlagSpec("max-issues", true),
             new FlagSpec("max-entry-mb", true),
             new FlagSpec("args-file", true),
+            new FlagSpec("method", true),
+            new FlagSpec("field", true),
+            new FlagSpec("descriptor", true),
+            new FlagSpec("string", true),
+            new FlagSpec("regex", true),
+            new FlagSpec("class-filter", true),
+            new FlagSpec("method-filter", true),
+            new FlagSpec("flag", true),
+            new FlagSpec("usage", false),
+            new FlagSpec("calls", false),
+            new FlagSpec("dry-run", false),
             new FlagSpec("classes", false),
             new FlagSpec("scan", false),
             new FlagSpec("allow-ambiguous-odex", false),
@@ -230,16 +262,17 @@ public final class Main {
                 out = Commands.convert(positional.get(0), flags.get("to"), flags.get("out"), api, era, allowAmbiguous);
             }
             case "patch" -> {
-                require(positional.size() == 1, "patch needs exactly one dex file");
+                require(positional.size() == 1, "patch needs exactly one input file");
                 require(flags.containsKey("ops"), "patch needs --ops <ops.json>");
-                out = Commands.patch(positional.get(0), flags.get("ops"), flags.get("out"), api, era, allowAmbiguous);
+                out = PatchCommand.patch(positional.get(0), flags.get("ops"), flags.get("out"), api, era, allowAmbiguous,
+                        flags.containsKey("dry-run"));
             }
             case "assemble" -> {
                 require(positional.size() == 1, "assemble needs exactly one smali file");
                 out = Commands.assemble(positional.get(0), flags.get("out"), api, era);
             }
             case "outline" -> {
-                require(positional.size() == 1, "outline needs exactly one dex file");
+                require(positional.size() == 1, "outline needs exactly one input file");
                 require(flags.containsKey("class"), "outline needs --class <dotted class name>");
                 out = Commands.outline(positional.get(0), flags.get("class"), api, era);
             }
@@ -248,13 +281,35 @@ public final class Main {
                 out = Commands.split(positional.get(0), flags.get("out"), api, era, allowAmbiguous);
             }
             case "validate" -> {
-                require(positional.size() == 1, "validate needs exactly one dex file");
+                require(positional.size() == 1, "validate needs exactly one input file");
                 out = Commands.validate(positional.get(0), api, intFlag(flags, "max-issues", 1), era);
             }
             case "merge" -> {
                 require(positional.size() >= 2, "merge needs at least two dex files");
                 out = Commands.merge(positional, flags.get("out"), api, era, allowAmbiguous,
                         flags.containsKey("allow-cdex"));
+            }
+            case "disassemble" -> {
+                require(positional.size() == 1, "disassemble needs exactly one input file");
+                require(flags.containsKey("class"), "disassemble needs --class <class name>");
+                out = DisassembleCommand.disassemble(positional.get(0), flags.get("class"), flags.get("method"),
+                        flags.get("descriptor"), flags.get("out"), api, era);
+            }
+            case "xrefs" -> {
+                require(positional.size() == 1, "xrefs needs exactly one input file");
+                out = XrefsCommand.xrefs(positional.get(0), XrefsCommand.query(flags.get("class"),
+                        flags.get("method"), flags.get("field"), flags.get("descriptor"), flags.get("string")),
+                        limit != null ? limit : 200, api, era);
+            }
+            case "strings" -> {
+                require(positional.size() == 1, "strings needs exactly one input file");
+                out = StringsCommand.strings(positional.get(0), flags.get("regex"), flags.containsKey("usage"),
+                        limit != null ? limit : 200, api, era);
+            }
+            case "methods" -> {
+                require(positional.size() == 1, "methods needs exactly one input file");
+                out = MethodsCommand.methods(positional.get(0), flags.get("class-filter"), flags.get("method-filter"),
+                        flags.get("flag"), flags.containsKey("calls"), limit != null ? limit : 200, api, era);
             }
             case "version" -> {
                 require(positional.isEmpty(), "version takes no arguments");

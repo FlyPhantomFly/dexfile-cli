@@ -1,12 +1,15 @@
 package io.github.flyphantomfly.dexfilecli;
 
 import com.v7878.dex.immutable.ClassDef;
-import com.v7878.dex.immutable.Dex;
+import com.v7878.dex.immutable.FieldId;
 import com.v7878.dex.immutable.MethodDef;
+import com.v7878.dex.immutable.MethodId;
 import com.v7878.dex.immutable.TypeId;
 import io.github.flyphantomfly.dexfilecli.Commands.UsageException;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,17 +26,32 @@ final class ValidateCommand {
     }
 
     static Map<String, Object> validate(String input, Integer apiOverride, Integer maxIssues, String era) {
-        byte[] data = readFile(input);
-        ReadResult rr = readAny(data, apiOverride, era, true);
-        requireSingleDex(rr, "validate");
-        Dex dex = toModernIfNeeded(rr.version(), rr.dex());
+        // every dex of an APK or container is one classpath, as at runtime
+        List<DexUnit> units = load(input, apiOverride, era, true, null);
+        List<ClassDef> classes = new ArrayList<>();
+        Map<ClassDef, String> dexOf = new IdentityHashMap<>();
+        Set<MethodId> methodIds = new LinkedHashSet<>();
+        Set<FieldId> fieldIds = new LinkedHashSet<>();
+        List<OdexScan> scans = new ArrayList<>();
+        for (DexUnit unit : units) {
+            ReadResult rr = unit.rr();
+            for (ClassDef cls : toModernIfNeeded(rr.version(), rr.dex()).getClasses()) {
+                classes.add(cls);
+                if (unit.dex() != null) {
+                    dexOf.put(cls, unit.dex());
+                }
+            }
+            methodIds.addAll(rr.cache().getMethods());
+            fieldIds.addAll(rr.cache().getFields());
+            scans.add(scanModel(rr.dex(), rr.version(), rr.api(), era));
+        }
 
-        // self-contained classpath: only this dex's own classes are known.
+        // self-contained classpath: only the input's own classes are known.
         // A hierarchy that leaves the dex makes resolution non-determinable
         // (Result.exact() == false) — those references are counted as
         // unknown, never reported as broken.
         Map<TypeId, ClassDef> byType = new LinkedHashMap<>();
-        for (ClassDef cls : dex.getClasses()) {
+        for (ClassDef cls : classes) {
             byType.putIfAbsent(cls.getType(), cls);
         }
         com.v7878.dex.analysis.ClassPath cp =
@@ -50,7 +68,7 @@ final class ValidateCommand {
         int duplicates = 0;
 
         Set<TypeId> seenTypes = new java.util.HashSet<>();
-        for (ClassDef cls : dex.getClasses()) {
+        for (ClassDef cls : classes) {
             if (seenTypes.add(cls.getType())) {
                 continue;
             }
@@ -59,11 +77,12 @@ final class ValidateCommand {
             if (issues.size() < cap) {
                 issues.add(Json.obj("severity", "error", "kind", "duplicate_class",
                         "class", cls.getType().getName(),
-                        "message", "class defined more than once"));
+                        "message", "class defined more than once"
+                                + (dexOf.containsKey(cls) ? " (again in " + dexOf.get(cls) + ")" : "")));
             }
         }
 
-        for (ClassDef cls : dex.getClasses()) {
+        for (ClassDef cls : classes) {
             classesChecked++;
             String cname = cls.getType().getName();
             if (cls.getSuperclass() != null && byType.containsKey(cls.getSuperclass())
@@ -115,7 +134,7 @@ final class ValidateCommand {
         References refs = new References(byType);
         List<Object> notFound = new ArrayList<>();
         int notFoundTotal = 0;
-        for (com.v7878.dex.immutable.MethodId mid : rr.cache().getMethods()) {
+        for (MethodId mid : methodIds) {
             if (!byType.containsKey(mid.getDeclaringClass())) {
                 continue;
             }
@@ -167,7 +186,7 @@ final class ValidateCommand {
                 }
             }
         }
-        for (com.v7878.dex.immutable.FieldId fid : rr.cache().getFields()) {
+        for (FieldId fid : fieldIds) {
             if (!byType.containsKey(fid.getDeclaringClass())) {
                 continue;
             }
@@ -224,7 +243,8 @@ final class ValidateCommand {
         boolean ok = issueTotal == 0;
         Map<String, Object> out = Json.obj(
                 "file", input,
-                "version", rr.version().name(),
+                "version", units.get(0).rr().version().name(),
+                "dex_count", units.size(),
                 "classes_checked", classesChecked,
                 "methods_analyzed", methodsAnalyzed,
                 "references_checked", refsChecked,
@@ -238,7 +258,7 @@ final class ValidateCommand {
                 "truncated", truncated,
                 "issues", issues,
                 "ok", ok,
-                "note", "self-contained classpath: references whose hierarchy leaves this dex "
+                "note", "self-contained classpath: references whose hierarchy leaves the input "
                         + "(framework classes) are counted as unknown, not flagged; "
                         + "diagnostics from DexFile's ClassPath/analysis package — the "
                         + "dex-level analog of smali_diagnostics");
@@ -247,7 +267,7 @@ final class ValidateCommand {
             out.put("missing_in_known_class_note", "the class is in this file and does not have the member; it is "
                     + "either inherited from a class outside the file or a broken reference");
         }
-        attachScan(out, scanModel(rr.dex(), rr.version(), rr.api(), era), false);
+        attachScan(out, aggregateScans(scans, scans.get(0).readApi(), scans.get(0).readArt()), false);
         return out;
     }
 }

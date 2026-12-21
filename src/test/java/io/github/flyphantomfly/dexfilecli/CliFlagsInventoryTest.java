@@ -50,7 +50,8 @@ class CliFlagsInventoryTest {
         // the wrapper passes values for these; the rest are switches.
         // max-entry-mb is CLI-only (not wrapper-emitted) and takes a value.
         List<String> valueFlags = List.of("api", "args-file", "class", "era", "limit",
-                "max-issues", "max-entry-mb", "ops", "out", "to");
+                "max-issues", "max-entry-mb", "ops", "out", "to", "method", "field", "descriptor",
+                "string", "regex", "class-filter", "method-filter", "flag");
         for (Main.FlagSpec spec : Main.FLAGS) {
             if (valueFlags.contains(spec.name())) {
                 assertTrue(spec.takesValue(), "--" + spec.name() + " must take a value");

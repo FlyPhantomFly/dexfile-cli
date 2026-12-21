@@ -9,10 +9,15 @@ import com.v7878.dex.rewriter.LegacyRewriter;
 import io.github.flyphantomfly.dexfilecli.Commands.UsageException;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 import static io.github.flyphantomfly.dexfilecli.DexOutput.*;
 import static io.github.flyphantomfly.dexfilecli.OdexGuard.*;
@@ -238,5 +243,149 @@ final class DexInput {
             return dex;
         }
         return new LegacyRewriter().rewriteDex(dex);
+    }
+
+    // ── every dex of an input: a file, the parts of a container, the entries of an APK ──
+
+    /**
+     * One dex of an input. *dex* names it inside the input (null for a plain dex
+     * file, "part0" in a container, "classes2.dex" or "classes.dex#part0" in an
+     * APK); *entry* is the APK entry alone, the name dex_swap wants.
+     */
+    record DexUnit(String dex, String entry, ReadResult rr) {
+        /** Puts the dex name into a result row, when there is one. */
+        Map<String, Object> label(Map<String, Object> row) {
+            if (dex != null) {
+                row.put("dex", dex);
+            }
+            return row;
+        }
+    }
+
+    private static final java.util.regex.Pattern APK_DEX = java.util.regex.Pattern.compile("classes(\\d*)\\.dex");
+
+    static boolean isApk(String input) {
+        try (InputStream in = Files.newInputStream(Path.of(input))) {
+            byte[] magic = in.readNBytes(4);
+            return magic.length == 4 && magic[0] == 'P' && magic[1] == 'K' && magic[2] == 3 && magic[3] == 4;
+        } catch (IOException e) {
+            throw new UsageException("cannot read '" + input + "': " + e.getMessage());
+        }
+    }
+
+    /** The parts of a container, or the one dex anything else reads as. */
+    static List<ReadResult> readParts(byte[] data, Integer apiOverride, String era, boolean deep) {
+        DexVersion v = versionAt(data, 0);
+        if (v == null || !v.isDexContainer()) {
+            return List.of(readAny(data, apiOverride, era, deep));
+        }
+        int api = apiOverride != null ? apiOverride : v.getMinApi();
+        List<ReadResult> out = new ArrayList<>();
+        for (DexIO.DexReaderCache cache : DexIO.readDexContainerCache(readOptions(v, apiOverride, era), data, 0)) {
+            if (deep) {
+                for (ClassDef cls : cache.getClasses()) {
+                    cls.getMethods();
+                }
+            }
+            out.add(new ReadResult(cache, cacheToDex(cache), v, "part" + out.size(), 0, api, era));
+        }
+        return out;
+    }
+
+    /**
+     * Hands every dex of *input* to *visitor*, in load order, until it answers
+     * false; one APK entry is in memory at a time. An entry that cannot be read
+     * goes to *skipped*, or fails the call when *skipped* is null.
+     *
+     * A shallow read of an APK entry leaves broken classes to the caller. Outside
+     * an APK the read is always deep: odex and cdex need it to pick the api.
+     */
+    static void visit(String input, Integer apiOverride, String era, boolean deep, List<Object> skipped,
+                      java.util.function.Predicate<DexUnit> visitor) {
+        if (!isApk(input)) {
+            List<ReadResult> parts = readParts(readFile(input), apiOverride, era, true);
+            boolean container = parts.get(0).version().isDexContainer();
+            for (ReadResult rr : parts) {
+                if (!visitor.test(new DexUnit(container ? rr.detected() : null, null, rr))) {
+                    return;
+                }
+            }
+            return;
+        }
+        try (ZipFile zip = new ZipFile(Path.of(input).toFile())) {
+            TreeMap<Integer, ZipEntry> entries = new TreeMap<>();
+            for (ZipEntry e : java.util.Collections.list(zip.entries())) {
+                var m = APK_DEX.matcher(e.getName());
+                if (m.matches() && m.group(1).length() < 6) {
+                    entries.putIfAbsent(m.group(1).isEmpty() ? 1 : Integer.parseInt(m.group(1)), e);
+                }
+            }
+            if (entries.isEmpty()) {
+                throw new DexIO.NotADexFile("no classes*.dex entries inside '" + input + "'");
+            }
+            for (ZipEntry e : entries.values()) {
+                List<ReadResult> parts;
+                try (InputStream in = zip.getInputStream(e)) {
+                    byte[] data = ExtractCommand.readBounded(in,
+                            ExtractCommand.DEFAULT_MAX_ENTRY_MB * 1024L * 1024L, e.getName());
+                    DexVersion v = versionAt(data, 0);
+                    parts = readParts(data, apiOverride, era, deep || v == null || v.isCompact());
+                } catch (IOException | RuntimeException ex) {
+                    if (skipped == null) {
+                        throw new DexIO.InvalidDexFile(e.getName() + ": " + ex.getMessage());
+                    }
+                    skipped.add(Json.obj("name", e.getName(), "error", String.valueOf(ex.getMessage())));
+                    continue;
+                }
+                boolean container = parts.get(0).version().isDexContainer();
+                for (ReadResult rr : parts) {
+                    String name = container ? e.getName() + "#" + rr.detected() : e.getName();
+                    if (!visitor.test(new DexUnit(name, e.getName(), rr))) {
+                        return;
+                    }
+                }
+            }
+        } catch (IOException e) {
+            throw new UsageException("cannot read zip '" + input + "': " + e.getMessage());
+        }
+    }
+
+    static List<DexUnit> load(String input, Integer apiOverride, String era, boolean deep, List<Object> skipped) {
+        List<DexUnit> out = new ArrayList<>();
+        visit(input, apiOverride, era, deep, skipped, out::add);
+        if (out.isEmpty()) {
+            throw new DexIO.InvalidDexFile("no dex inside '" + input + "' reads: " + Json.encode(skipped));
+        }
+        return out;
+    }
+
+    /** A class and the dex it was found in. */
+    record FoundClass(DexUnit unit, ClassDef cls) {
+    }
+
+    /** The first definition of a class, the one the runtime loads. */
+    static FoundClass findClass(String input, String classArg, Integer apiOverride, String era) {
+        String want = dottedName(classArg);
+        FoundClass[] found = new FoundClass[1];
+        List<Object> skipped = new ArrayList<>();
+        visit(input, apiOverride, era, false, skipped, unit -> {
+            DexIO.DexReaderCache cache = unit.rr().cache();
+            for (int i = 0; i < cache.getClassHeaderCount(); i++) {
+                if (cache.getClassHeader(i).getType().getName().equals(want)) {
+                    try {
+                        found[0] = new FoundClass(unit, cache.getClass(i));
+                    } catch (RuntimeException e) {
+                        throw new DexIO.InvalidDexFile("class '" + want + "' does not read: " + e.getMessage(), e);
+                    }
+                    return false;
+                }
+            }
+            return true;
+        });
+        if (found[0] == null) {
+            throw new UsageException("class '" + want + "' not found in '" + input + "'"
+                    + (skipped.isEmpty() ? "" : "; these entries do not read: " + Json.encode(skipped)));
+        }
+        return found[0];
     }
 }

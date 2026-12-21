@@ -1,0 +1,333 @@
+package io.github.flyphantomfly.dexfilecli;
+
+import com.v7878.dex.DexIO;
+import com.v7878.dex.immutable.Dex;
+import com.v7878.dex.smali.SmaliIO;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Override families, the new ops, dry runs, and patching a whole APK or container. */
+@SuppressWarnings("unchecked")
+class PatchFeaturesTest {
+
+    private static final String IFACE = """
+            .class public interface abstract Lp/I;
+            .super Ljava/lang/Object;
+            .method public abstract check()Z
+            .end method
+            """;
+    private static final String BASE = """
+            .class public Lp/Base;
+            .super Ljava/lang/Object;
+            .implements Lp/I;
+            .field public count:I
+            .method public check()Z
+                .registers 2
+                const/4 v0, 0x0
+                return v0
+            .end method
+            .method public other()Z
+                .registers 2
+                const/4 v0, 0x0
+                return v0
+            .end method
+            .method public toString()Ljava/lang/String;
+                .registers 2
+                const-string v0, "base"
+                return-object v0
+            .end method
+            """;
+    private static final String CHILD = """
+            .class public Lp/Child;
+            .super Lp/Base;
+            .field public static final NAME:Ljava/lang/String; = "base"
+            .method public check()Z
+                .registers 2
+                const/4 v0, 0x1
+                return v0
+            .end method
+            .method public static use(Lp/Child;Lp/I;)V
+                .registers 3
+                invoke-virtual {p0}, Lp/Child;->check()Z
+                invoke-virtual {p0}, Lp/Child;->other()Z
+                invoke-interface {p1}, Lp/I;->check()Z
+                iget v0, p0, Lp/Child;->count:I
+                return-void
+            .end method
+            """;
+    private static final String UNRELATED = """
+            .class public Lp/Z;
+            .super Ljava/lang/Object;
+            .method public check()Z
+                .registers 2
+                const/4 v0, 0x0
+                return v0
+            .end method
+            .method public static native lib(I)I
+            .end method
+            """;
+
+    @TempDir
+    Path dir;
+
+    private String dex() throws Exception {
+        return Files.write(dir.resolve("in.dex"), ApkReadsTest.bytes(IFACE, BASE, CHILD, UNRELATED)).toString();
+    }
+
+    private Map<String, Object> patchFile(String in, String out, boolean dry, Object... ops) throws Exception {
+        Path file = Files.writeString(dir.resolve("ops.json"), Json.encode(Arrays.asList(ops)));
+        return PatchCommand.patch(in, file.toString(), dir.resolve(out).toString(), null, null, false, dry);
+    }
+
+    private Map<String, Object> patch(Object... ops) throws Exception {
+        return patchFile(dex(), "out.dex", false, ops);
+    }
+
+    private String refused(Object... ops) {
+        String message = assertThrows(Commands.UsageException.class, () -> patch(ops)).getMessage();
+        assertFalse(Files.exists(dir.resolve("out.dex")));
+        return message;
+    }
+
+    private String smali(String cls) throws Exception {
+        Dex dex = DexIO.read(Files.readAllBytes(dir.resolve("out.dex")));
+        return dex.getClasses().stream().filter(c -> c.getType().getName().equals(cls))
+                .map(SmaliIO::printClass).findFirst().orElseThrow();
+    }
+
+    private static Map<String, Object> rename(String target, String cls, String name, String to) {
+        return Json.obj("op", "rename", "target", target, "class", cls, "name", name, "new_name", to);
+    }
+
+    private static Map<String, Object> constant(String cls, String method, Object value) {
+        return Json.obj("op", "return-constant", "class", cls, "method", method, "value", value);
+    }
+
+    private static Map<String, Object> op(Map<String, Object> out, int i) {
+        return ((List<Map<String, Object>>) out.get("ops")).get(i);
+    }
+
+    private static void assertHas(String text, String... wanted) {
+        for (String w : wanted) {
+            assertTrue(text.contains(w), w + " missing from:\n" + text);
+        }
+    }
+
+    private void assertValid() {
+        Map<String, Object> v = Commands.validate(dir.resolve("out.dex").toString(), null, null, null);
+        assertEquals(true, v.get("ok"), v.toString());
+    }
+
+    @Test
+    void aVirtualRenameTakesTheWholeOverrideFamily() throws Exception {
+        Map<String, Object> out = patch(rename("method", "p.Base", "check", "verify"));
+        assertHas(smali("p.I"), "verify()Z");
+        assertHas(smali("p.Base"), "verify()Z");
+        assertHas(smali("p.Child"), "Lp/Child;->verify()Z", "Lp/I;->verify()Z", "public verify()Z");
+        assertHas(smali("p.Z"), "check()Z"); // same name, unrelated class
+        assertEquals(java.util.Set.of("p.I->check()Z", "p.Child->check()Z"),
+                java.util.Set.copyOf((List<String>) op(out, 0).get("also_renamed")));
+        assertFalse(op(out, 0).containsKey("outside_hierarchy"), out.toString());
+        assertValid();
+    }
+
+    @Test
+    void referencesThroughASubclassFollowAnInheritedMember() throws Exception {
+        patch(rename("method", "p.Base", "other", "another"), rename("field", "p.Base", "count", "total"));
+        assertHas(smali("p.Child"), "Lp/Child;->another()Z", "Lp/Child;->total:I");
+        assertValid();
+    }
+
+    @Test
+    void swappingTwoVirtualNamesIsAllowed() throws Exception {
+        patch(rename("method", "p.Base", "check", "other"), rename("method", "p.Base", "other", "check"));
+        assertHas(smali("p.Child"), "Lp/I;->other()Z", "Lp/Child;->check()Z");
+        assertValid();
+    }
+
+    @Test
+    void renamesThatWouldBreakOverridesAreRefused() {
+        assertHas(refused(rename("method", "p.Base", "toString", "x")), "java.lang.Object");
+        assertHas(refused(rename("method", "p.Child", "check", "other")), "other()Z");
+    }
+
+    @Test
+    void aFrameworkParentIsReported() throws Exception {
+        String cls = """
+                .class public Lp/A;
+                .super Landroid/app/Activity;
+                .method public onPause()V
+                    .registers 1
+                    return-void
+                .end method
+                """;
+        String in = Files.write(dir.resolve("a.dex"), ApkReadsTest.bytes(cls)).toString();
+        Map<String, Object> out = patchFile(in, "out.dex", false, rename("method", "p.A", "onPause", "x"));
+        assertEquals(List.of("android.app.Activity"), op(out, 0).get("outside_hierarchy"));
+    }
+
+    @Test
+    void stringReplacementReachesStaticValues() throws Exception {
+        Map<String, Object> out = patch(Json.obj("op", "replace-const-string", "old", "base", "new", "top"));
+        assertHas(smali("p.Child"), "\"top\"");
+        assertHas(smali("p.Base"), "\"top\"");
+        assertEquals(2, op(out, 0).get("matched"));
+        assertEquals(Map.of("code", 1, "static_values", 1), op(out, 0).get("matched_in"));
+    }
+
+    @Test
+    void annotationStringsNeedTheFlag() throws Exception {
+        String cls = """
+                .class public Lp/N;
+                .super Ljava/lang/Object;
+                .annotation runtime Lp/Tag;
+                    value = "secret"
+                .end annotation
+                """;
+        String in = Files.write(dir.resolve("n.dex"), ApkReadsTest.bytes(cls)).toString();
+        Map<String, Object> op = Json.obj("op", "replace-const-string", "old", "secret", "new", "x");
+        assertEquals(0, op(patchFile(in, "out.dex", false, op), 0).get("matched"));
+        op.put("annotations", true);
+        assertEquals(Map.of("annotations", 1), op(patchFile(in, "out.dex", false, op), 0).get("matched_in"));
+    }
+
+    @Test
+    void returnConstantForEveryKind() throws Exception {
+        String kinds = """
+                .class public abstract Lp/K;
+                .super Ljava/lang/Object;
+                .method public static z()Z
+                    .registers 1
+                    const/4 v0, 0x0
+                    return v0
+                .end method
+                .method public static native j(IJ)J
+                .end method
+                .method public native d(D)D
+                .end method
+                .method public static native f()F
+                .end method
+                .method public static native s()Ljava/lang/String;
+                .end method
+                .method public static native o()Lp/K;
+                .end method
+                .method public static native v()V
+                .end method
+                .method public abstract a()I
+                .end method
+                """;
+        String in = Files.write(dir.resolve("k.dex"), ApkReadsTest.bytes(kinds)).toString();
+        patchFile(in, "out.dex", false, constant("p.K", "z", true), constant("p.K", "j", 5_000_000_000L),
+                constant("p.K", "d", 1.5), constant("p.K", "f", 2), constant("p.K", "s", "hi"),
+                constant("p.K", "o", null), Json.obj("op", "return-constant", "class", "p.K", "method", "v"));
+        String text = smali("p.K");
+        assertFalse(text.contains("native"), text);
+        assertHas(text, "\"hi\"", "0x12a05f200", "return-wide", "return-void", "return-object");
+        assertValid();
+        for (Object[] bad : new Object[][]{{"z", 1L}, {"j", 1.5}, {"o", "text"}, {"v", 1L}, {"a", 1L}}) {
+            assertThrows(Commands.UsageException.class,
+                    () -> patchFile(in, "bad.dex", false, constant("p.K", (String) bad[0], bad[1])), (String) bad[0]);
+        }
+        assertFalse(Files.exists(dir.resolve("bad.dex")));
+    }
+
+    @Test
+    void classesAndMethodsAreAddedAndDeleted() throws Exception {
+        String extra = """
+                .class public Lp/AExtra;
+                .super Lp/Base;
+                """;
+        String method = """
+                .method public static hook()V
+                    .registers 0
+                    return-void
+                .end method
+                """;
+        Map<String, Object> out = patch(Json.obj("op", "add-class", "smali", extra),
+                Json.obj("op", "add-method", "class", "p.Z", "smali", method),
+                Json.obj("op", "delete-class", "class", "p.Child"));
+        assertHas(smali("p.AExtra"), "Lp/Base;");
+        assertHas(smali("p.Z"), "hook()V", "check()Z");
+        assertThrows(java.util.NoSuchElementException.class, () -> smali("p.Child"));
+        for (int i = 0; i < 3; i++) {
+            assertEquals(1, op(out, i).get("matched"));
+        }
+        assertValid();
+        // a superclass must come before its subclasses in the class list, or ART rejects the dex
+        List<String> order = DexIO.read(Files.readAllBytes(dir.resolve("out.dex"))).getClasses().stream()
+                .map(c -> c.getType().getName()).toList();
+        assertTrue(order.indexOf("p.Base") < order.indexOf("p.AExtra"), order.toString());
+    }
+
+    @Test
+    void addsOntoTakenNamesAreRefused() {
+        assertHas(refused(Json.obj("op", "add-class", "smali", UNRELATED)), "p.Z");
+        assertHas(refused(Json.obj("op", "add-method", "class", "p.Z", "smali",
+                ".method public check()Z\n.registers 2\nconst/4 v0, 0x1\nreturn v0\n.end method")), "check()Z");
+        assertHas(refused(Json.obj("op", "add-class", "smali", "nonsense")), "parse failed");
+    }
+
+    @Test
+    void aDescriptorPicksTheOverload() throws Exception {
+        String in = ApkReadsTest.zip(dir.resolve("d.apk"), "classes.dex", ApkReadsTest.bytes(IFACE, BASE, CHILD));
+        Map<String, Object> flip = Json.obj("op", "flip-flags", "class", "p.Base", "method", "other",
+                "set", List.of("FINAL"), "descriptor", "()Z");
+        assertEquals(1, op(patchFile(in, "outdir", false, flip), 0).get("matched"));
+        flip.put("descriptor", "(I)Z");
+        assertEquals(0, op(patchFile(in, "outdir", false, flip), 0).get("matched"));
+    }
+
+    @Test
+    void aDryRunReportsAndWritesNothing() throws Exception {
+        Map<String, Object> out = patchFile(dex(), "out.dex", true, rename("method", "p.Base", "check", "verify"));
+        assertEquals(true, out.get("dry_run"));
+        assertHas(op(out, 0).get("affected").toString(), "p.Child->use(Lp/Child;Lp/I;)V", "p.I->check()Z");
+        assertFalse(Files.exists(dir.resolve("out.dex")));
+        assertThrows(Commands.UsageException.class,
+                () -> patchFile(dex(), "out.dex", true, rename("method", "p.Base", "toString", "x")));
+    }
+
+    @Test
+    void anApkPatchWritesOnlyTheChangedDexes() throws Exception {
+        String apk = ApkReadsTest.zip(dir.resolve("app.apk"), "classes.dex", ApkReadsTest.bytes(IFACE, BASE),
+                "classes2.dex", ApkReadsTest.bytes(CHILD), "classes3.dex", ApkReadsTest.bytes(UNRELATED));
+        byte[] before = Files.readAllBytes(Path.of(apk));
+        Map<String, Object> out = patchFile(apk, "dexes", false, rename("method", "p.I", "check", "verify"));
+        List<Map<String, Object>> changed = (List<Map<String, Object>>) out.get("changed");
+        assertEquals(List.of("classes.dex", "classes2.dex"), changed.stream().map(c -> c.get("dex")).toList());
+        assertFalse(Files.exists(dir.resolve("dexes/classes3.dex")));
+        assertArrayEquals(before, Files.readAllBytes(Path.of(apk)));
+        assertFalse(out.containsKey("new_unresolved_references"), out.toString());
+        Map<String, Object> add = Json.obj("op", "add-class", "smali", ".class public Lp/New;\n"
+                + ".super Ljava/lang/Object;\n", "dex", "classes3.dex");
+        changed = (List<Map<String, Object>>) patchFile(apk, "added", false, add).get("changed");
+        assertEquals(List.of("classes3.dex"), changed.stream().map(c -> c.get("dex")).toList());
+        add.put("dex", "classes9.dex");
+        assertThrows(Commands.UsageException.class, () -> patchFile(apk, "added", false, add));
+    }
+
+    @Test
+    void aContainerKeepsItsParts() throws Exception {
+        String in = Files.write(dir.resolve("c.dex"), ApkReadsTest.container(API_PART, USER_PART)).toString();
+        patchFile(in, "out.dex", false, rename("method", "p.Api", "get", "fetch"));
+        List<ReadResultView> parts = DexInput.readParts(Files.readAllBytes(dir.resolve("out.dex")), null, null, true)
+                .stream().map(rr -> new ReadResultView(rr.version().name(), rr.cache().getClasses().size())).toList();
+        assertEquals(List.of(new ReadResultView("DEX041", 1), new ReadResultView("DEX041", 1)), parts);
+        assertEquals(1, XrefsCommand.xrefs(dir.resolve("out.dex").toString(),
+                XrefsCommand.query("p.Api", "fetch", null, "(I)V", null), 5, null, null).get("total"));
+    }
+
+    private static final String API_PART = ApkReadsTest.API;
+    private static final String USER_PART = ApkReadsTest.USER;
+
+    private record ReadResultView(String version, int classes) {
+    }
+}

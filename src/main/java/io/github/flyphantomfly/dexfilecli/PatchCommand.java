@@ -1,6 +1,8 @@
 package io.github.flyphantomfly.dexfilecli;
 
+import com.v7878.dex.DexIO;
 import com.v7878.dex.DexVersion;
+import com.v7878.dex.immutable.ClassDef;
 import com.v7878.dex.immutable.Dex;
 import io.github.flyphantomfly.dexfilecli.Commands.UsageException;
 
@@ -9,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -25,7 +28,7 @@ final class PatchCommand {
     }
 
     static Map<String, Object> patch(String input, String opsPath, String outPath, Integer apiOverride, String era,
-                                     boolean allowAmbiguous) {
+                                     boolean allowAmbiguous, boolean dryRun) {
         byte[] data = readFile(input);
         String opsJson;
         try {
@@ -58,66 +61,115 @@ final class PatchCommand {
             throw new UsageException("ops list is empty");
         }
 
-        ReadResult rr = readAny(data, apiOverride, era, true);
-        requireSingleDex(rr, "patch");
-        Dex source = toModernIfNeeded(rr.version(), rr.dex());
-        OpRewriter rewriter = new OpRewriter(ops, source.getClasses());
-        Dex patched = rewriter.rewriteDex(source);
+        boolean apk = isApk(input);
+        List<DexUnit> units = load(input, apiOverride, era, true, null);
+        List<Dex> sources = new ArrayList<>();
+        List<ClassDef> classes = new ArrayList<>();
+        for (DexUnit unit : units) {
+            sources.add(toModernIfNeeded(unit.rr().version(), unit.rr().dex()));
+            classes.addAll(sources.get(sources.size() - 1).getClasses());
+        }
+        OpRewriter rewriter = new OpRewriter(ops, classes);
+        for (Map<String, Object> op : ops) {
+            Object dex = op.get("dex");
+            if (dex != null && units.stream().noneMatch(u -> dex.equals(u.dex()) || dex.equals(u.entry()))) {
+                throw new UsageException(op.get("op") + ": the input has no dex '" + dex + "'");
+            }
+        }
 
-        DexVersion original = rr.version();
-        // cdex 001 is Android 9 (API 28) era ART output — rewrite it to DEX037
-        // (introduced in API 24, covering the cdex era with room to spare)
-        // rather than dropping to 035.
-        // A milestone (007/009/012/013) was rewritten to the modern instruction
-        // set above (toModernIfNeeded), and the milestone writers refuse modern
-        // opcodes such as invoke-static, so writing it back as its own version
-        // failed for any method that calls another. It goes out as DEX035, the
-        // same target `convert` and `split` use for milestone input.
-        DexVersion target = original.isCompact() ? DexVersion.DEX037
-                : original.isMilestone() ? DexVersion.DEX035 : original;
-        WriteOpts wo = writeOptionsEx(target, apiOverride, era);
-        String path = outPath != null ? outPath : input; // .bak is the Python side's job
-        // the guard compares the READ interpretation against the write options —
-        // the scanned model is what was read, before the ops touched it
-        OdexScan scan = scanModel(rr.dex(), rr.version(), rr.api(), era);
-        boolean overridden = guardAmbiguousWrite(scan, wo, allowAmbiguous, "patch");
-        // F-15: writeDex verifies its own output (writes to a staging
-        // sibling, reads it back with the deep reader, and only then moves
-        // it onto the target) — a patch whose model is invalid (e.g. a
-        // method left NATIVE/ABSTRACT while carrying code) fails with a
-        // structured error and leaves the target untouched.
-        Set<String> brokenBefore = References.notFound(rr.cache().getClasses(), rr.cache());
-        ReadResult written = writeDex(path, wo.opts(), patched, rr.version(),
-                scan.ambiguousOps(), scan.ambiguousBytes(), "patch");
-        Set<String> brokenAfter = References.notFound(written.cache().getClasses(), written.cache());
+        // the dexes of one physical file: an APK entry, or the whole input
+        Map<String, List<Integer>> files = new LinkedHashMap<>();
+        for (int i = 0; i < units.size(); i++) {
+            files.computeIfAbsent(apk ? units.get(i).entry() : "", k -> new ArrayList<>()).add(i);
+        }
+        List<Dex> patched = new ArrayList<>();
+        List<Boolean> changed = new ArrayList<>();
+        for (int i = 0; i < units.size(); i++) {
+            patched.add(rewriter.rewriteUnit(units.get(i), sources.get(i), i == 0));
+            changed.add(rewriter.changed);
+        }
+        // an APK is never written: its changed dexes go into a directory for dex_swap
+        String target = outPath != null ? outPath : apk ? defaultOut(input, "_patched") : input;
+        List<Encoded> encoded = new ArrayList<>();
+        List<DexIO.DexReaderCache> after = new ArrayList<>();
+        List<OdexScan> scans = new ArrayList<>();
+        boolean overridden = false;
+        for (var file : files.entrySet()) {
+            List<Integer> parts = file.getValue();
+            if (apk && parts.stream().noneMatch(changed::get)) {
+                parts.forEach(i -> after.add(units.get(i).rr().cache()));
+                continue;
+            }
+            ReadResult first = units.get(parts.get(0)).rr();
+            DexVersion to = writeVersion(first.version());
+            WriteOpts wo = writeOptionsEx(to, apiOverride, era);
+            List<OdexScan> own = new ArrayList<>();
+            for (int i : parts) {
+                // the scanned model is what was read, before the ops touched it
+                ReadResult rr = units.get(i).rr();
+                own.add(scanModel(rr.dex(), rr.version(), rr.api(), era));
+                overridden |= guardAmbiguousWrite(own.get(own.size() - 1), wo, allowAmbiguous, "patch");
+            }
+            scans.addAll(own);
+            OdexScan scan = aggregateScans(own, own.get(0).readApi(), own.get(0).readArt());
+            byte[] bytes = encodeDex(wo.opts(), parts.stream().map(patched::get).toList(),
+                    scan.ambiguousOps(), scan.ambiguousBytes(), "patch");
+            for (ReadResult rr : readBack(bytes, "patch", target)) {
+                after.add(rr.cache());
+            }
+            encoded.add(new Encoded(file.getKey(), apk ? Path.of(target, file.getKey()).toString() : target,
+                    first.version(), to, bytes));
+        }
+        Set<String> brokenBefore = References.notFound(units.stream().map(u -> u.rr().cache()).toList());
+        Set<String> brokenAfter = References.notFound(after);
+        // everything has been encoded and read back before the first file is replaced
+        if (!dryRun) {
+            for (Encoded e : encoded) {
+                writeVerifiedDex(e.path(), e.bytes(), "patch");
+            }
+        }
 
         List<Object> opResults = new ArrayList<>();
-        for (int i = 0; i < ops.size(); i++) {
-            Map<String, Object> op = ops.get(i);
-            String type = String.valueOf(op.get("op"));
+        boolean anyZero = false;
+        boolean headerMissed = false;
+        for (Map<String, Object> op : ops) {
             // F-16: per-op matched — two same-type ops report their own
             // counts, and definition renames (which only bump rename-def)
             // are counted for the op that requested them
-            Map<String, Object> opResult = Json.obj("op", type, "matched",
-                    rewriter.matchedByOp.getOrDefault(op, 0));
+            int matched = rewriter.matchedByOp.getOrDefault(op, 0);
+            Map<String, Object> opResult = Json.obj("op", String.valueOf(op.get("op")), "matched", matched);
             List<String> notSelected = rewriter.leftAlone.get(op);
             if (notSelected != null) {
                 // F-49: same-named methods this op's .method header did not select
                 opResult.put("left_alone", notSelected);
             }
+            anyZero |= matched == 0;
+            headerMissed |= matched == 0 && notSelected != null;
+            rewriter.report(op, opResult);
+            if (dryRun) {
+                Set<String> affected = rewriter.affected.getOrDefault(op, Set.of());
+                opResult.put("affected", affected.stream().limit(MAX_AFFECTED).toList());
+                opResult.put("affected_total", affected.size());
+            }
             opResults.add(opResult);
         }
-        boolean anyZero = opResults.stream().anyMatch(
-                r -> ((Number) ((Map<String, Object>) r).getOrDefault("matched", 0)).longValue() == 0);
-        boolean headerMissed = opResults.stream().anyMatch(
-                r -> ((Number) ((Map<String, Object>) r).getOrDefault("matched", 0)).longValue() == 0
-                        && ((Map<String, Object>) r).containsKey("left_alone"));
-        Map<String, Object> out = Json.obj(
-                "in", input,
-                "out", path,
-                "version_from", original.name(),
-                "version_to", target.name(),
-                "ops", opResults);
+        ReadResult one = units.get(0).rr();
+        Map<String, Object> out = Json.obj("in", input, "out", target);
+        if (dryRun) {
+            out.put("dry_run", true);
+        }
+        if (apk) {
+            List<Object> written = new ArrayList<>();
+            for (Encoded e : encoded) {
+                written.add(Json.obj("dex", e.entry(), "path", e.path(),
+                        "version_from", e.from().name(), "version_to", e.to().name()));
+            }
+            out.put("changed", written);
+        } else {
+            out.put("version_from", one.version().name());
+            out.put("version_to", writeVersion(one.version()).name());
+        }
+        out.put("ops", opResults);
         if (anyZero) {
             out.put("note", "matched=0 means the op found nothing — check class/method names"
                     + (headerMissed ? "; a replace-method-body block's .method header must name "
@@ -132,8 +184,31 @@ final class PatchCommand {
                     "message", "the patched dex refers to members its own classes no longer have — "
                             + "check the ops before using it"));
         }
-        attachScan(out, scan, overridden);
+        if (!scans.isEmpty()) {
+            attachScan(out, aggregateScans(scans, scans.get(0).readApi(), scans.get(0).readArt()), overridden);
+        }
         return out;
+    }
+
+    static final List<String> OPS = List.of("replace-const-string", "rename", "retarget-invoke", "flip-flags",
+            "replace-method-body", "return-constant", "add-method", "add-class", "delete-class");
+
+    /** How many affected methods a dry run lists per op. */
+    private static final int MAX_AFFECTED = 50;
+
+    record Encoded(String entry, String path, DexVersion from, DexVersion to, byte[] bytes) {
+    }
+
+    /**
+     * cdex 001 is Android 9 (API 28) era ART output — it goes out as DEX037
+     * (introduced in API 24, covering the cdex era with room to spare). A
+     * milestone (007/009/012/013) was rewritten to the modern instruction set,
+     * which the milestone writers refuse, so it goes out as DEX035, like
+     * `convert` and `split` output. Anything else keeps its version.
+     */
+    private static DexVersion writeVersion(DexVersion original) {
+        return original.isCompact() ? DexVersion.DEX037
+                : original.isMilestone() ? DexVersion.DEX035 : original;
     }
 
     /** Class names in ops are matched dotted; a descriptor means the same class. */
@@ -148,13 +223,14 @@ final class PatchCommand {
     static void requireOp(Map<String, Object> op) {
         Object type = op.get("op");
         if (type == null) {
-            throw new UsageException("op missing 'op' field (supported: replace-const-string, rename, "
-                    + "retarget-invoke, flip-flags, replace-method-body)");
+            throw new UsageException("op missing 'op' field (supported: " + String.join(", ", OPS) + ")");
         }
-        List.of("replace-const-string", "rename", "retarget-invoke", "flip-flags", "replace-method-body")
-                .stream().filter(t -> t.equals(type)).findAny()
-                .orElseThrow(() -> new UsageException("unknown op '" + type + "' (supported: "
-                        + "replace-const-string, rename, retarget-invoke, flip-flags, replace-method-body)"));
+        if (!OPS.contains(type)) {
+            throw new UsageException("unknown op '" + type + "' (supported: " + String.join(", ", OPS) + ")");
+        }
+        if (op.containsKey("descriptor")) {
+            reqString(op, "descriptor", String.valueOf(type));
+        }
         requireOpFields(op, String.valueOf(type));
     }
 
@@ -203,6 +279,21 @@ final class PatchCommand {
                 reqString(op, "method", type);
                 reqString(op, "smali", type);
             }
+            case "return-constant" -> {
+                reqString(op, "class", type);
+                reqString(op, "method", type);
+            }
+            case "add-method" -> {
+                reqString(op, "class", type);
+                reqString(op, "smali", type);
+            }
+            case "add-class" -> {
+                reqString(op, "smali", type);
+                if (op.containsKey("dex")) {
+                    reqString(op, "dex", type);
+                }
+            }
+            case "delete-class" -> reqString(op, "class", type);
             default -> throw new IllegalStateException("unreachable: " + type);
         }
     }
