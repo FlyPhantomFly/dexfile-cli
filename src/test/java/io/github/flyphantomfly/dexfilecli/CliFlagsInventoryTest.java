@@ -32,7 +32,18 @@ class CliFlagsInventoryTest {
             "ops",
             "out",
             "scan",
-            "to");
+            "to",
+            "calls",
+            "class-filter",
+            "descriptor",
+            "dry-run",
+            "field",
+            "flag",
+            "method",
+            "method-filter",
+            "regex",
+            "string",
+            "usage");
 
     @Test
     void everyWrapperEmittedFlagIsDeclared() {
