@@ -87,12 +87,12 @@ class ExtractConvertGuardTest {
     }
 
     @Test
-    void extractOfTruncatedDexFailsNotADex(@TempDir Path dir) throws Exception {
+    void extractOfTruncatedDexFailsInvalidDex(@TempDir Path dir) throws Exception {
         byte[] dex = tinyDex();
         Path truncated = dir.resolve("truncated.dex");
         Files.write(truncated, java.util.Arrays.copyOf(dex, dex.length / 2));
         Path out = dir.resolve("t_out");
-        assertThrows(DexIO.NotADexFile.class,
+        assertThrows(DexIO.InvalidDexFile.class,
                 () -> Commands.extract(truncated.toString(), out.toString(), null, null, 256));
         assertFalse(Files.exists(out), "no truncated copy is written");
     }

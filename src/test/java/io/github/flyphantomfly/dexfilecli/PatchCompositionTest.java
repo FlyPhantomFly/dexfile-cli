@@ -171,7 +171,7 @@ class PatchCompositionTest {
                 Json.obj("op", "flip-flags", "class", "com.poc.M",
                         "method", "greet", "set", List.of("NATIVE"), "clear", List.of())));
         Path out = dir.resolve("bad.dex");
-        assertThrows(DexIO.NotADexFile.class,
+        assertThrows(DexIO.InvalidDexFile.class,
                 () -> Commands.patch(dexPath.toString(), opsPath.toString(),
                         out.toString(), null, null, false),
                 "a native-with-code write must not succeed");

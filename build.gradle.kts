@@ -6,16 +6,16 @@ plugins {
 }
 
 group = "io.github.flyphantomfly"
-version = "0.6.2"
+version = "0.6.3"
 
 repositories {
     mavenCentral()
 }
 
 dependencies {
-    // Vendored upstream dev @ 5f12c35 (unreleased: dex007/012 read+write,
+    // Vendored upstream dev @ 5f12c35 (released as v1.8.0: dex007/012 read+write,
     // milestone writing, version-aware candidates) — see vendor/README.md;
-    // revert to Maven pins when upstream tags the next release.
+    // the revert to Maven pins is the next change.
     implementation(files("vendor/DexFile-5f12c35.jar", "vendor/Smali-5f12c35.jar"))
     // runtime deps the vendored POMs don't carry (files() deps resolve nothing transitively)
     implementation("io.github.vova7878:AndroidMisc:v1.0.1")
@@ -23,6 +23,12 @@ dependencies {
     testImplementation(platform("org.junit:junit-bom:5.10.2"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.processResources {
+    val build = mapOf("version" to project.version.toString(), "dexfile" to "5f12c35")
+    inputs.properties(build)
+    filesMatching("**/build.properties") { expand(build) }
 }
 
 tasks.test {

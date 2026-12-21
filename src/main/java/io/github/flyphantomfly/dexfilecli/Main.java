@@ -39,6 +39,7 @@ public final class Main {
               dexfile-cli outline <dex> --class <dotted class name> [--api N]
               dexfile-cli validate <dex> [--max-issues N] [--api N]
               dexfile-cli merge <dex...> [--out PATH] [--api N] [--allow-cdex]
+              dexfile-cli version
 
             global flags (usable on any subcommand):
               --api N                     pin the target-API interpretation (read + write); must be >= 1
@@ -80,7 +81,7 @@ public final class Main {
      * bound together by CliFlagsInventoryTest). */
     static final List<String> SUBCOMMANDS = List.of(
             "info", "extract", "convert", "patch", "assemble",
-            "split", "outline", "validate", "merge");
+            "split", "outline", "validate", "merge", "version");
 
     /** The declared flags: exactly the ones Main reads today, plus --max-entry-mb (A1) and --args-file (A5). */
     // package-private for CliFlagsInventoryTest (the wrapper<jar> contract)
@@ -159,7 +160,7 @@ public final class Main {
                     "usage", USAGE_LINES())));
             return 2;
         }
-        String cmd = args[0];
+        String cmd = args[0].equals("--version") ? "version" : args[0];
         Map<String, String> flags = new LinkedHashMap<>();
         List<String> positional = new ArrayList<>();
         for (int i = 1; i < args.length; i++) {
@@ -255,6 +256,10 @@ public final class Main {
                 out = Commands.merge(positional, flags.get("out"), api, era, allowAmbiguous,
                         flags.containsKey("allow-cdex"));
             }
+            case "version" -> {
+                require(positional.isEmpty(), "version takes no arguments");
+                out = version();
+            }
             default -> {
                 System.err.print(USAGE);
                 System.out.println(Json.encode(Json.obj("error", "unknown subcommand '" + cmd + "'",
@@ -308,6 +313,18 @@ public final class Main {
             }
         }
         return args;
+    }
+
+    /** The build's own version and the library it carries, from the resource the build fills in. */
+    static Map<String, Object> version() {
+        java.util.Properties build = new java.util.Properties();
+        try (var in = Main.class.getResourceAsStream("build.properties")) {
+            build.load(in);
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+        return Json.obj("name", "dexfile-cli", "version", build.getProperty("version"),
+                "dexfile", build.getProperty("dexfile"));
     }
 
     private static FlagSpec lookup(String name) {

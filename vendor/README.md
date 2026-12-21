@@ -11,8 +11,8 @@ git checkout 5f12c35
 sh gradlew jar -x javadoc      # → build/libs/DexFile.jar, smali/build/libs/smali.jar
 ```
 
-Why vendored: upstream has no release containing these changes. GitHub tags and Maven
-Central stop at v1.7.1; `main` is now the merge of `dev` (PR #27) but still untagged.
+When this was vendored no release contained these changes. v1.8.0 (2026-12-09, on Maven
+Central) is the merge of `5f12c35`, so the revert plan below now applies.
 
 What this snapshot adds over v1.7.1:
 

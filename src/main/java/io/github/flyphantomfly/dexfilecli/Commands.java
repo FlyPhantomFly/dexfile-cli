@@ -14,6 +14,7 @@ import com.v7878.dex.immutable.FieldId;
 import com.v7878.dex.immutable.MethodDef;
 import com.v7878.dex.immutable.MethodId;
 import com.v7878.dex.immutable.MethodImplementation;
+import com.v7878.dex.immutable.ProtoId;
 import com.v7878.dex.immutable.TypeId;
 import com.v7878.dex.immutable.bytecode.Instruction;
 import com.v7878.dex.rewriter.DexRewriter;
@@ -44,7 +45,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * The nine subcommands (info, extract, convert, patch, assemble, outline,
+ * The dex subcommands (info, extract, convert, patch, assemble, outline,
  * split, validate, merge — {@code Main.SUBCOMMANDS} is the registry; the
  * usage text lists the same set). Every command returns one JSON object
  * (encoded by Main on stdout) and throws {@link UsageException} for bad
@@ -134,13 +135,15 @@ final class Commands {
      * quickened odex opcodes). Null = interpretation doesn't work.
      */
     private static ReadResult tryRead(byte[] data, DexVersion version, int dataOffset,
-                                      int contentOffset, int api, String era, boolean deep) {
+                                      int contentOffset, int api, String era, boolean deep,
+                                      List<String> errors) {
         DexIO.DexReaderCache cache;
         try {
             // embedded dexes are read by slicing the buffer at the magic (data_offset)
             // — DexReader rejects a non-zero header_offset for anything but containers
             cache = DexIO.readCache(readOptions(version, api, era), data, dataOffset, 0, contentOffset);
-        } catch (RuntimeException ignored) {
+        } catch (RuntimeException e) {
+            errors.add("api " + api + ": " + e.getMessage());
             return null;
         }
         if (deep) {
@@ -150,6 +153,7 @@ final class Commands {
                     cls.getMethods();
                 }
             } catch (RuntimeException e) {
+                errors.add("api " + api + ": " + e.getMessage());
                 return null;
             }
         }
@@ -165,16 +169,20 @@ final class Commands {
             int usedApi = apiOverride != null ? apiOverride : atZero.getMinApi();
             return new ReadResult(null, null, atZero, "container(" + parts.length + ")", 0, usedApi, era);
         }
+        List<String> errors = new ArrayList<>();
         if (atZero != null) {
             for (int api : apiLadder(atZero, apiOverride, era)) {
-                ReadResult rr = tryRead(data, atZero, 0, 0, api, era, deep);
+                ReadResult rr = tryRead(data, atZero, 0, 0, api, era, deep, errors);
                 if (rr != null) {
                     return rr;
                 }
             }
-            throw new DexIO.NotADexFile(
+            // the file says it is a dex and is not readable as one: a broken dex
+            // (exit 4), not "not a dex"; the library's own error says why
+            throw new DexIO.InvalidDexFile(
                     "flat " + atZero.name() + " magic found but no API interpretation reads it (tried " +
-                            java.util.Arrays.toString(apiLadder(atZero, apiOverride, era)) + ")");
+                            java.util.Arrays.toString(apiLadder(atZero, apiOverride, era)) + "); last error at "
+                            + errors.get(errors.size() - 1));
         }
         // magic scan: packer-shuffled dex, cdex inside vdex, any wrapped form
         List<Integer> candidates = new ArrayList<>();
@@ -191,7 +199,7 @@ final class Commands {
             }
             for (int api : apiLadder(v, apiOverride, era)) {
                 for (int contentOffset : new int[]{0, off}) {
-                    ReadResult rr = tryRead(data, v, off, contentOffset, api, era, deep);
+                    ReadResult rr = tryRead(data, v, off, contentOffset, api, era, deep, errors);
                     if (rr != null) {
                         return rr;
                     }
@@ -202,7 +210,8 @@ final class Commands {
             String shown = String.join(", ", found.subList(0, Math.min(3, found.size())))
                     + (found.size() > 3 ? " +" + (found.size() - 3) + " more" : "");
             throw new DexIO.NotADexFile("dex magic found (" + shown + ") but no API interpretation "
-                    + "reads it — a format variant beyond current DexFile support; see README limits");
+                    + "reads it — a format variant beyond current DexFile support; see README limits"
+                    + "; last error at " + errors.get(errors.size() - 1));
         }
         throw new DexIO.NotADexFile("no readable dex magic found (flat, container, or wrapped)");
     }
@@ -604,12 +613,12 @@ final class Commands {
      * error: with odex instructions enabled and legacy instructions rewritten,
      * this only fires for genuinely incompatible target choices.
      */
-    private static void writeDex(String path, WriteOptions opts, Dex dex, DexVersion version,
+    private static ReadResult writeDex(String path, WriteOptions opts, Dex dex, DexVersion version,
                                  List<String> ambiguousOps, List<Integer> ambiguousBytes) {
-        writeDex(path, opts, dex, version, ambiguousOps, ambiguousBytes, null);
+        return writeDex(path, opts, dex, version, ambiguousOps, ambiguousBytes, null);
     }
 
-    private static void writeDex(String path, WriteOptions opts, Dex dex, DexVersion version,
+    private static ReadResult writeDex(String path, WriteOptions opts, Dex dex, DexVersion version,
                                  List<String> ambiguousOps, List<Integer> ambiguousBytes,
                                  String command) {
         byte[] out;
@@ -652,7 +661,7 @@ final class Commands {
             }
             throw e;
         }
-        writeVerifiedDex(path, out, command);
+        return writeVerifiedDex(path, out, command);
     }
 
     /**
@@ -663,7 +672,7 @@ final class Commands {
      * its previous bytes and fails with a structured error instead of
      * exiting 0 with a corrupt dex.
      */
-    private static void writeVerifiedDex(String path, byte[] out, String command) {
+    private static ReadResult writeVerifiedDex(String path, byte[] out, String command) {
         Path dest = Path.of(path);
         Path staging = dest.resolveSibling(dest.getFileName() + ".dexfile-staging");
         writeFile(staging.toString(), out);
@@ -679,8 +688,9 @@ final class Commands {
             throw new UsageException("the " + (command != null ? command : "write")
                     + " output could not be re-read for verification: " + e.getMessage());
         }
+        ReadResult readBack;
         try {
-            readAny(written, null, null, true);
+            readBack = readAny(written, null, null, true);
         } catch (RuntimeException e) {
             try {
                 Files.deleteIfExists(staging);
@@ -690,6 +700,10 @@ final class Commands {
             String what = command != null ? command : "write";
             if (e instanceof DexIO.NotADexFile) {
                 throw new DexIO.NotADexFile("the " + what + " output does not read back ("
+                        + e.getMessage() + ") — no output was written to '" + dest + "'");
+            }
+            if (e instanceof DexIO.InvalidDexFile) {
+                throw new DexIO.InvalidDexFile("the " + what + " output does not read back ("
                         + e.getMessage() + ") — no output was written to '" + dest + "'");
             }
             throw new UsageException("the " + what + " output does not read back ("
@@ -711,6 +725,13 @@ final class Commands {
             throw new UsageException("could not move the verified output into place: "
                     + e.getMessage());
         }
+        return readBack;
+    }
+
+    /** {@code Lcom/x/Foo;} as smali prints it, or {@code com.x.Foo}: both name the class. */
+    static String dottedName(String name) {
+        return name.length() > 2 && name.startsWith("L") && name.endsWith(";")
+                ? name.substring(1, name.length() - 1).replace('/', '.') : name;
     }
 
     private static boolean isZip(byte[] data) {
@@ -898,7 +919,7 @@ final class Commands {
                         try {
                             written = extractDexBlob(dexBytes, extractName, out.toString(),
                                     apiOverride, era, usedEntryNames);
-                        } catch (UnreadableContainerException e) {
+                        } catch (UnreadableDexException e) {
                             // a corrupt container entry is skipped like a corrupt
                             // flat one; it must not abort the whole extract
                             skipped.add(Json.obj("name", entry.getName(), "reason", "invalid_dex",
@@ -950,7 +971,7 @@ final class Commands {
                 try {
                     written = extractDexBlob(data, inPath.getFileName().toString(),
                             out.toString(), apiOverride, era, new java.util.HashSet<>());
-                } catch (UnreadableContainerException e) {
+                } catch (UnreadableDexException e) {
                     throw (RuntimeException) e.getCause();
                 }
                 if (written.isEmpty()) {
@@ -1031,9 +1052,9 @@ final class Commands {
         return null;
     }
 
-    /** A container blob that does not read; the cause is the library's error. */
-    private static final class UnreadableContainerException extends RuntimeException {
-        UnreadableContainerException(RuntimeException cause) {
+    /** A dex or container blob that does not read; the cause is the library's error. */
+    private static final class UnreadableDexException extends RuntimeException {
+        UnreadableDexException(RuntimeException cause) {
             super(cause);
         }
     }
@@ -1066,7 +1087,7 @@ final class Commands {
                     scans.add(scanModel(part, v, readApi, era));
                 }
             } catch (RuntimeException e) {
-                throw new UnreadableContainerException(e);
+                throw new UnreadableDexException(e);
             }
             WriteOpts wo = writeOptionsEx(DexVersion.DEX035, apiOverride, era);
             boolean overridden = guardAmbiguousWrite(
@@ -1106,6 +1127,9 @@ final class Commands {
             // shallow read: extract only needs the section counts for its report
             ReadResult rr = readAny(data, apiOverride, era, false);
             info = Json.obj("version", rr.version.name(), "classes", rr.cache.getClasses().size());
+        } catch (DexIO.InvalidDexFile e) {
+            // a dex magic at offset 0 that does not read: broken, not "not a dex"
+            throw new UnreadableDexException(e);
         } catch (RuntimeException e) {
             // not dex content: not written, nothing added to out
             return out;
@@ -1272,7 +1296,8 @@ final class Commands {
 
     // ── outline ───────────────────────────────────────────────────────────
 
-    static Map<String, Object> outline(String input, String className, Integer apiOverride, String era) {
+    static Map<String, Object> outline(String input, String classArg, Integer apiOverride, String era) {
+        String className = dottedName(classArg);
         byte[] data = readFile(input);
         ReadResult rr = readAny(data, apiOverride, era, true);
         requireSingleDex(rr, "outline");
@@ -1437,6 +1462,9 @@ final class Commands {
         int refsResolved = 0;
         int refsUnknown = 0;
         int refErrors = 0;
+        References refs = new References(byType);
+        List<Object> notFound = new ArrayList<>();
+        int notFoundTotal = 0;
         for (com.v7878.dex.immutable.MethodId mid : rr.cache.getMethods()) {
             if (!byType.containsKey(mid.getDeclaringClass())) {
                 continue;
@@ -1445,7 +1473,26 @@ final class Commands {
             try {
                 var r = cp.resolveMethod(mid);
                 if (!r.exact()) {
+                    References.Lookup found = refs.lookup(mid);
+                    if (found == References.Lookup.MISSING) {
+                        refErrors++;
+                        issueTotal++;
+                        if (issues.size() < cap) {
+                            issues.add(Json.obj("severity", "error", "kind", "unresolved_method",
+                                    "class", mid.getDeclaringClass().getName(),
+                                    "method", mid.getName(),
+                                    "message", "NO_SUCH_METHOD: " + References.key(mid)
+                                            + " is declared nowhere in its hierarchy"));
+                        }
+                        continue;
+                    }
                     refsUnknown++;
+                    if (found == References.Lookup.NOT_IN_FILE) {
+                        notFoundTotal++;
+                        if (notFound.size() < References.SAMPLE) {
+                            notFound.add(References.key(mid));
+                        }
+                    }
                     continue;
                 }
                 if (r.error() == com.v7878.dex.analysis.ClassPath.ResolutionError.NONE) {
@@ -1478,7 +1525,26 @@ final class Commands {
             try {
                 var r = cp.resolveField(fid);
                 if (!r.exact()) {
+                    References.Lookup found = refs.lookup(fid);
+                    if (found == References.Lookup.MISSING) {
+                        refErrors++;
+                        issueTotal++;
+                        if (issues.size() < cap) {
+                            issues.add(Json.obj("severity", "error", "kind", "unresolved_field",
+                                    "class", fid.getDeclaringClass().getName(),
+                                    "field", fid.getName(),
+                                    "message", "NO_SUCH_FIELD: " + References.key(fid)
+                                            + " is declared nowhere in its hierarchy"));
+                        }
+                        continue;
+                    }
                     refsUnknown++;
+                    if (found == References.Lookup.NOT_IN_FILE) {
+                        notFoundTotal++;
+                        if (notFound.size() < References.SAMPLE) {
+                            notFound.add(References.key(fid));
+                        }
+                    }
                     continue;
                 }
                 if (r.error() == com.v7878.dex.analysis.ClassPath.ResolutionError.NONE) {
@@ -1515,6 +1581,7 @@ final class Commands {
                 "references_resolved", refsResolved,
                 "references_unknown", refsUnknown,
                 "reference_errors", refErrors,
+                "missing_in_known_class", notFoundTotal,
                 "duplicate_classes", duplicates,
                 "issues_total", issueTotal,
                 "issues_shown", issues.size(),
@@ -1525,6 +1592,11 @@ final class Commands {
                         + "(framework classes) are counted as unknown, not flagged; "
                         + "diagnostics from DexFile's ClassPath/analysis package — the "
                         + "dex-level analog of smali_diagnostics");
+        if (notFoundTotal > 0) {
+            out.put("missing_in_known_class_sample", notFound);
+            out.put("missing_in_known_class_note", "the class is in this file and does not have the member; it is "
+                    + "either inherited from a class outside the file or a broken reference");
+        }
         attachScan(out, scanModel(rr.dex, rr.version, rr.api, era), false);
         return out;
     }
@@ -1566,7 +1638,7 @@ final class Commands {
                 String prev = owner.putIfAbsent(cls.getType(), input);
                 if (prev != null) {
                     throw new UsageException("duplicate class '" + cls.getType().getName()
-                            + "' in '" + input + "' and '" + prev + "' — remove one first (patch/delete)");
+                            + "' in '" + input + "' and '" + prev + "' — remove it from one of them first");
                 }
                 classes.add(cls);
                 added++;
@@ -1663,6 +1735,7 @@ final class Commands {
             @SuppressWarnings("unchecked")
             Map<String, Object> op = (Map<String, Object>) o;
             requireOp(op);
+            normalizeClassNames(op);
             ops.add(op);
         }
         if (ops.isEmpty()) {
@@ -1671,8 +1744,9 @@ final class Commands {
 
         ReadResult rr = readAny(data, apiOverride, era, true);
         requireSingleDex(rr, "patch");
-        OpRewriter rewriter = new OpRewriter(ops);
-        Dex patched = rewriter.rewriteDex(toModernIfNeeded(rr.version, rr.dex));
+        Dex source = toModernIfNeeded(rr.version, rr.dex);
+        OpRewriter rewriter = new OpRewriter(ops, source.getClasses());
+        Dex patched = rewriter.rewriteDex(source);
 
         DexVersion original = rr.version;
         // cdex 001 is Android 9 (API 28) era ART output — rewrite it to DEX037
@@ -1696,8 +1770,10 @@ final class Commands {
         // it onto the target) — a patch whose model is invalid (e.g. a
         // method left NATIVE/ABSTRACT while carrying code) fails with a
         // structured error and leaves the target untouched.
-        writeDex(path, wo.opts(), patched, rr.version,
+        Set<String> brokenBefore = References.notFound(rr.cache.getClasses(), rr.cache);
+        ReadResult written = writeDex(path, wo.opts(), patched, rr.version,
                 scan.ambiguousOps(), scan.ambiguousBytes(), "patch");
+        Set<String> brokenAfter = References.notFound(written.cache.getClasses(), written.cache);
 
         List<Object> opResults = new ArrayList<>();
         for (int i = 0; i < ops.size(); i++) {
@@ -1731,8 +1807,26 @@ final class Commands {
                     + (headerMissed ? "; a replace-method-body block's .method header must name "
                     + "the signature of the method it replaces (see left_alone)" : ""));
         }
+        if (brokenAfter.size() > brokenBefore.size()) {
+            Set<String> added = new TreeSet<>(brokenAfter);
+            added.removeAll(brokenBefore);
+            out.put("new_unresolved_references", Json.obj(
+                    "before", brokenBefore.size(), "after", brokenAfter.size(),
+                    "sample", added.stream().limit(References.SAMPLE).toList(),
+                    "message", "the patched dex refers to members its own classes no longer have — "
+                            + "check the ops before using it"));
+        }
         attachScan(out, scan, overridden);
         return out;
+    }
+
+    /** Class names in ops are matched dotted; a descriptor means the same class. */
+    private static void normalizeClassNames(Map<String, Object> op) {
+        op.computeIfPresent("class", (k, v) -> dottedName(String.valueOf(v)));
+        op.computeIfPresent("to_class", (k, v) -> dottedName(String.valueOf(v)));
+        if ("class".equals(op.get("target"))) {
+            op.computeIfPresent("new_name", (k, v) -> dottedName(String.valueOf(v)));
+        }
     }
 
     private static void requireOp(Map<String, Object> op) {
@@ -1877,33 +1971,101 @@ final class Commands {
         /** class rename map: old dotted name → new dotted name (C1). */
         private final Map<String, String> classRenames = new LinkedHashMap<>();
 
-        OpRewriter(List<Map<String, Object>> ops) {
+        /** The dotted names of the classes the input defines. */
+        private final Set<String> inputClasses = new HashSet<>();
+
+        OpRewriter(List<Map<String, Object>> ops, List<ClassDef> classes) {
             this.ops = ops;
+            for (ClassDef cls : classes) {
+                inputClasses.add(cls.getType().getName());
+            }
             for (int i = 0; i < ops.size(); i++) {
                 opIndexOf.put(ops.get(i), i);
             }
             for (Map<String, Object> op : ops) {
                 if ("rename".equals(op.get("op")) && "class".equals(op.get("target"))) {
-                    classRenames.put(String.valueOf(op.get("class")),
-                            String.valueOf(op.get("new_name")));
+                    String from = String.valueOf(op.get("class"));
+                    String to = String.valueOf(op.get("new_name"));
+                    String other = classRenames.putIfAbsent(from, to);
+                    if (other != null && !other.equals(to)) {
+                        throw new UsageException("two rename ops give class '" + from
+                                + "' different names: '" + other + "' and '" + to + "'");
+                    }
+                }
+            }
+            refuseCollisions(classes);
+        }
+
+        /**
+         * A rename onto a name that is taken wrote a dex with two classes of one
+         * name, or silently dropped one of two members (the member sets keep the
+         * first), both with rc 0. Names swapped or freed in the same pass are fine.
+         */
+        private void refuseCollisions(List<ClassDef> classes) {
+            Map<String, String> taken = new HashMap<>();
+            for (ClassDef cls : classes) {
+                String from = cls.getType().getName();
+                String other = taken.putIfAbsent(retargetClass(from), from);
+                if (other != null && !other.equals(from)) {
+                    throw new UsageException("rename would give two classes the name '"
+                            + retargetClass(from) + "': '" + other + "' and '" + from + "'");
+                }
+                Set<String> methods = new HashSet<>();
+                for (MethodDef m : cls.getMethods()) {
+                    String sig = renamedMember("method", from, m.getName()) + m.getProto().getDescriptor();
+                    if (!methods.add(sig)) {
+                        throw new UsageException("rename would give class '" + from
+                                + "' two methods '" + sig + "'");
+                    }
+                }
+                Set<String> fields = new HashSet<>();
+                for (FieldDef f : cls.getFields()) {
+                    String sig = renamedMember("field", from, f.getName()) + ":" + f.getType().getDescriptor();
+                    if (!fields.add(sig)) {
+                        throw new UsageException("rename would give class '" + from
+                                + "' two fields '" + sig + "'");
+                    }
                 }
             }
         }
 
-        /** C1: the renamed class for *name*, or *name* when no rename hit it. */
-        private String retargetClass(String name) {
+        /** The name member *name* of class *owner* has after this pass's renames. */
+        private String renamedMember(String target, String owner, String name) {
             String out = name;
-            String seen = name;
-            // chase the chain (a rename to a name another rename renames again)
-            while (classRenames.containsKey(seen)) {
-                seen = classRenames.get(seen);
-                out = seen;
+            for (Map<String, Object> op : opsOf("rename")) {
+                if (target.equals(op.get("target")) && classHit(op, owner) && matches(op, "name", name)) {
+                    out = String.valueOf(op.get("new_name"));
+                }
             }
             return out;
         }
 
+        /**
+         * Does the op name class *owner* (as the input has it)? Its name after this
+         * pass's class rename works too, unless the input has another class there.
+         */
+        private boolean classHit(Map<String, Object> op, String owner) {
+            if (matches(op, "class", owner)) {
+                return true;
+            }
+            String renamed = classRenames.get(owner);
+            return renamed != null && !inputClasses.contains(renamed) && matches(op, "class", renamed);
+        }
+
+        /** C1: the renamed class for *name*, or *name* when no rename hit it. */
+        private String retargetClass(String name) {
+            // One step, like every type reference: all renames of a pass apply to
+            // the names the input has. Following the chain looped forever on a
+            // swap and sent A's callers to C for A->B, B->C.
+            return classRenames.getOrDefault(name, name);
+        }
+
         /** The descriptor form of retargetClass: Lcom/poc/B; → Lcom/poc/B2;. */
         private TypeId retargetClass(TypeId type) {
+            if (type.isArray()) { // an enum's values() calls [Lcom/poc/B;->clone()
+                TypeId element = type.baseType();
+                return retargetClass(element).array(type.getArrayDepth());
+            }
             String renamed = retargetClass(type.getName());
             return renamed.equals(type.getName()) ? type : TypeId.ofName(renamed);
         }
@@ -1989,25 +2151,27 @@ final class Commands {
         @Override
         public MethodId rewriteMethodId(MethodId value) {
             MethodId result = value;
-            TypeId declaring = retargetClass(value.getDeclaringClass());
+            // the parameter and return types follow class renames like the
+            // definition's do, or the call no longer matches it
+            ProtoId proto = rewriteProtoId(value.getProto());
             for (Map<String, Object> op : opsOf("rename")) {
                 if ("method".equals(op.get("target"))
-                        && matches(op, "class", value.getDeclaringClass().getName())
+                        && classHit(op, value.getDeclaringClass().getName())
                         && matches(op, "name", value.getName())) {
                     // C1: the declaring class must be the RENAMED class, or the
                     // call site points at a class that no longer exists
                     result = MethodId.of(retargetClass(value.getDeclaringClass()),
-                            String.valueOf(op.get("new_name")), value.getProto());
+                            String.valueOf(op.get("new_name")), proto);
                     bump(op);
                 }
             }
             for (Map<String, Object> op : opsOf("retarget-invoke")) {
-                if (matches(op, "class", value.getDeclaringClass().getName())
+                if (classHit(op, value.getDeclaringClass().getName())
                         && matches(op, "name", value.getName())) {
                     // retarget-invoke's to_class resolves through class renames too
                     result = MethodId.of(retargetClass(
                             TypeId.ofName(String.valueOf(op.get("to_class")))),
-                            value.getName(), value.getProto());
+                            value.getName(), proto);
                     bump(op);
                 }
             }
@@ -2015,9 +2179,7 @@ final class Commands {
                 // no rename op hit this id — still retarget the declaring class
                 // so a class rename keeps every call site pointing at the new class
                 TypeId retargeted = retargetClass(value.getDeclaringClass());
-                if (!retargeted.equals(value.getDeclaringClass())) {
-                    result = MethodId.of(retargeted, value.getName(), value.getProto());
-                }
+                result = MethodId.of(retargeted, value.getName(), proto);
             }
             return result;
         }
@@ -2025,21 +2187,20 @@ final class Commands {
         @Override
         public FieldId rewriteFieldId(FieldId value) {
             FieldId result = value;
+            TypeId type = rewriteTypeId(value.getType());
             for (Map<String, Object> op : opsOf("rename")) {
                 if ("field".equals(op.get("target"))
-                        && matches(op, "class", value.getDeclaringClass().getName())
+                        && classHit(op, value.getDeclaringClass().getName())
                         && matches(op, "name", value.getName())) {
                     // C1: the declaring class must be the RENAMED class
                     result = FieldId.of(retargetClass(value.getDeclaringClass()),
-                            String.valueOf(op.get("new_name")), value.getType());
+                            String.valueOf(op.get("new_name")), type);
                     bump(op);
                 }
             }
             if (result == value) {
                 TypeId retargeted = retargetClass(value.getDeclaringClass());
-                if (!retargeted.equals(value.getDeclaringClass())) {
-                    result = FieldId.of(retargeted, value.getName(), value.getType());
-                }
+                result = FieldId.of(retargeted, value.getName(), type);
             }
             return result;
         }
@@ -2051,10 +2212,9 @@ final class Commands {
             // touches the id tables, leaving the method's own name behind
             // (reproduced: outline com.poc.B2 still showed foo after matched:3)
             String originalClass = currentClass.get();
-            String renamedClass = classRenames.get(originalClass);
             for (Map<String, Object> op : opsOf("rename")) {
                 if ("method".equals(op.get("target"))
-                        && (matches(op, "class", originalClass) || matches(op, "class", renamedClass))
+                        && classHit(op, originalClass)
                         && matches(op, "name", value.getName())) {
                     result = MethodDef.unchecked(String.valueOf(op.get("new_name")),
                             result.getReturnType(), result.getParameters(), result.getAccessFlags(),
@@ -2064,7 +2224,7 @@ final class Commands {
                 }
             }
             for (Map<String, Object> op : opsOf("flip-flags")) {
-                if (op.containsKey("method") && matches(op, "class", ownerName())
+                if (op.containsKey("method") && classHit(op, ownerName())
                         && matches(op, "method", value.getName())) {
                     // F-18: fold over result's flags — a second flip op
                     // on the same method started from the ORIGINAL flags
@@ -2078,7 +2238,7 @@ final class Commands {
                 }
             }
             for (Map<String, Object> op : opsOf("replace-method-body")) {
-                if (matches(op, "class", ownerName()) && matches(op, "method", value.getName())) {
+                if (classHit(op, ownerName()) && matches(op, "method", value.getName())) {
                     try {
                         String body = String.valueOf(op.get("smali")).strip();
                         // N2: a full ".method … .end method" block is accepted
@@ -2157,10 +2317,9 @@ final class Commands {
             FieldDef result = super.rewriteFieldDef(value);
             // C1: the DEFINITION must be renamed too
             String originalClass = currentClass.get();
-            String renamedClass = classRenames.get(originalClass);
             for (Map<String, Object> op : opsOf("rename")) {
                 if ("field".equals(op.get("target"))
-                        && (matches(op, "class", originalClass) || matches(op, "class", renamedClass))
+                        && classHit(op, originalClass)
                         && matches(op, "name", value.getName())) {
                     result = FieldDef.of(String.valueOf(op.get("new_name")), result.getType(),
                             result.getAccessFlags(), result.getHiddenApiFlags(),
@@ -2169,7 +2328,7 @@ final class Commands {
                 }
             }
             for (Map<String, Object> op : opsOf("flip-flags")) {
-                if (op.containsKey("field") && matches(op, "class", ownerName())
+                if (op.containsKey("field") && classHit(op, ownerName())
                         && matches(op, "field", value.getName())) {
                     // F-18: fold over result's flags — starting from
                     // value's made the second op on the same field undo
@@ -2192,7 +2351,7 @@ final class Commands {
             ClassDef result = super.rewriteClassDef(value);
             for (Map<String, Object> op : opsOf("flip-flags")) {
                 if (!op.containsKey("method") && !op.containsKey("field")
-                        && matches(op, "class", value.getType().getName())) {
+                        && classHit(op, value.getType().getName())) {
                     // F-18: fold over result's flags — two class-level
                     // ops used to keep only the last one
                     int flags = applyFlags(result.getAccessFlags(), op);
