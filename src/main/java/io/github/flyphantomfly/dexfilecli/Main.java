@@ -333,11 +333,11 @@ public final class Main {
      */
     private static String[] resolveArgsFile(String[] args) {
         for (int i = 0; i < args.length; i++) {
-            if (args[i].startsWith("--args-file")) {
+            // the flag itself, not any argument that starts with its name (--args-files)
+            if (args[i].equals("--args-file") || args[i].startsWith("--args-file=")) {
                 String value;
-                int eq = args[i].indexOf('=');
-                if (eq > 0) {
-                    value = args[i].substring(eq + 1);
+                if (args[i].startsWith("--args-file=")) {
+                    value = args[i].substring("--args-file=".length());
                 } else if (i + 1 < args.length && !args[i + 1].startsWith("--")) {
                     value = args[i + 1];
                 } else {

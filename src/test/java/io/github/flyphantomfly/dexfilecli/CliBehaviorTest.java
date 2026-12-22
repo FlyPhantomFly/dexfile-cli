@@ -436,4 +436,21 @@ class CliBehaviorTest {
                 "--out", dir.resolve("y.dex").toString());
         assertEquals(0, ok.getKey(), ok.getValue());
     }
+
+    // ── --args-file is matched exactly ────────────────────────────────────
+
+    @Test
+    void anArgumentThatOnlyStartsWithArgsFileIsNotTheFlag(@TempDir Path dir) throws Exception {
+        Path dex = writeHello(dir);
+        Path list = dir.resolve("args.json");
+        Files.writeString(list, "[\"info\", \"" + dex.toString().replace("\\", "\\\\") + "\"]");
+        // --args-files is an unknown flag; it used to be read as --args-file and replace the arguments
+        Map.Entry<Integer, String> wrong = runCli("info", dex.toString(), "--args-files", list.toString());
+        assertEquals(2, wrong.getKey(), wrong.getValue());
+        assertTrue(wrong.getValue().contains("--args-files"), wrong.getValue());
+        Map.Entry<Integer, String> spaced = runCli("--args-file", list.toString());
+        assertEquals(0, spaced.getKey(), spaced.getValue());
+        Map.Entry<Integer, String> joined = runCli("--args-file=" + list);
+        assertEquals(0, joined.getKey(), joined.getValue());
+    }
 }
