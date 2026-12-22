@@ -109,8 +109,8 @@ public final class Json {
      * C5: nesting cap — a 200k-deep "nested array" input used to recurse
      * until StackOverflowError escaped the CLI's catch(Exception) and died
      * with NO JSON on stdout at all (reproduced: rc=1, empty output). The
-     * parser now fails fast with a plain error, which the CLI reports as
-     * {error, kind:"unexpected"} exit 1 like any other parse failure.
+     * parser now fails fast with a plain error. Like any other parse failure
+     * in an ops file or --args-file, the CLI reports it as a usage error (exit 2).
      */
     private static final int MAX_NESTING_DEPTH = 512;
 
@@ -273,10 +273,12 @@ public final class Json {
                         case 'b' -> sb.append('\b');
                         case 'f' -> sb.append('\f');
                         case 'u' -> {
-                            if (pos + 4 > text.length()) {
+                            String hex = pos + 4 > text.length() ? "" : text.substring(pos, pos + 4);
+                            // parseInt alone also took "+FFF" and leaked a NumberFormatException for "ZZZZ"
+                            if (!hex.matches("[0-9a-fA-F]{4}")) {
                                 throw fail("bad unicode escape");
                             }
-                            sb.append((char) Integer.parseInt(text.substring(pos, pos + 4), 16));
+                            sb.append((char) Integer.parseInt(hex, 16));
                             pos += 4;
                         }
                         default -> throw fail("bad escape '\\" + esc + "'");

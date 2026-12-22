@@ -519,6 +519,26 @@ class CliBehaviorTest {
     }
 
     @Test
+    void aMalformedJsonFileOfTheCallersIsAUsageError(@TempDir Path dir) throws Exception {
+        Path dex = writeHello(dir);
+        // these were kind "unexpected", exit 1: the code for an internal error
+        Path args = dir.resolve("args.json");
+        Files.writeString(args, "[\"info\", ");
+        Map.Entry<Integer, String> r = runCli("--args-file", args.toString());
+        assertEquals(2, r.getKey(), r.getValue());
+        assertTrue(r.getValue().contains("not valid JSON"), r.getValue());
+        Path ops = dir.resolve("ops.json");
+        Files.writeString(ops, "[{\"op\":\"replace-const-string\",\"old\":");
+        r = runCli("patch", dex.toString(), "--ops", ops.toString(), "--dry-run");
+        assertEquals(2, r.getKey(), r.getValue());
+        // a bad \\u escape leaked a raw NumberFormatException
+        Files.writeString(ops, "[{\"op\":\"replace-const-string\",\"old\":\"\\uZZZZ\",\"new\":\"x\"}]");
+        r = runCli("patch", dex.toString(), "--ops", ops.toString(), "--dry-run");
+        assertEquals(2, r.getKey(), r.getValue());
+        assertTrue(r.getValue().contains("bad unicode escape"), r.getValue());
+    }
+
+    @Test
     void aMisspeltFlagIsRefusedEvenWhenTheOpMatchesNothing(@TempDir Path dir) throws Exception {
         Path dex = writeHello(dir);
         Path ops = dir.resolve("ops.json");

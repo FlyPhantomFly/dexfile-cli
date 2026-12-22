@@ -76,7 +76,7 @@ Options:
 * `--scan` — `info`: walk every instruction body and report `odex_instructions` plus the era-ambiguous bytes with their alternative decodings. Forces a full-model read.
 * `--allow-ambiguous-odex` — proceed past an era-ambiguity refusal (the result carries a `warning` naming the bytes and both decodings). Prefer `--era` first.
 * `--max-entry-mb N` — `extract`'s per-entry cap in MiB (default 256; `0` disables). An oversized entry is skipped and reported, not loaded.
-* `--args-file FILE` — a UTF-8 file containing a JSON array of strings that replaces the argument list. For non-ASCII arguments under a C locale: the JVM decodes argv before the program starts, so a wrapper can pass `--class com.t.Ünï` reliably only through this file (non-ASCII *file paths* still need a UTF-8 locale — that limitation is reported as a usage error with the hint).
+* `--args-file FILE` — a UTF-8 file containing a JSON array of strings that replaces the argument list. For non-ASCII arguments under a C locale: the JVM decodes argv before the program starts, so a wrapper can pass `--class com.t.Ünï` reliably only through this file (non-ASCII *file paths* still need a UTF-8 locale — that limitation is reported as a usage error with the hint). A file that is not valid JSON is a usage error too.
 * Flags accept `--flag value` or `--flag=value`; an unknown flag (including a single-dash token like `-o` — this CLI has no short flags), or a value flag with no value, is a usage error (exit 2).
 * Plain `info` walks only the section tables — fast, but it can't catch content that only fails at full materialization (those quickened opcodes, packed field flags). `info --classes`, `convert`, `patch` and `split` force the full model, so their ladder answer is the one that actually survives touching every class.
 
@@ -84,7 +84,7 @@ Exit codes: `0` ok, `1` unexpected error, `2` usage, `3` not-a-dex (no readable 
 
 ### Patch ops
 
-`ops.json` is a JSON array (a `{"ops": [...]}` wrapper works too), applied in a single rewrite pass:
+`ops.json` is a JSON array (a `{"ops": [...]}` wrapper works too), applied in a single rewrite pass; a file that is not valid JSON is a usage error, exit 2:
 
 ```json
 [

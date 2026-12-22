@@ -36,7 +36,13 @@ final class PatchCommand {
         } catch (IOException e) {
             throw new UsageException("cannot read ops file '" + opsPath + "': " + e.getMessage());
         }
-        Object parsedOps = Json.parse(opsJson);
+        Object parsedOps;
+        try {
+            parsedOps = Json.parse(opsJson);
+        } catch (IllegalArgumentException e) {
+            // the caller's file, not an internal error: exit 2, not 1
+            throw new UsageException("ops file '" + opsPath + "' is not valid JSON: " + e.getMessage());
+        }
         List<?> list;
         if (parsedOps instanceof List<?>) {
             list = (List<?>) parsedOps;

@@ -351,7 +351,14 @@ public final class Main {
                     throw new Commands.UsageException("cannot read --args-file '" + value
                             + "': " + e.getMessage());
                 }
-                Object parsed = Json.parse(content);
+                Object parsed;
+                try {
+                    parsed = Json.parse(content);
+                } catch (IllegalArgumentException e) {
+                    // the caller's file, not an internal error: exit 2, not 1
+                    throw new Commands.UsageException("--args-file '" + value + "' is not valid JSON: "
+                            + e.getMessage());
+                }
                 if (!(parsed instanceof List<?> list) || list.isEmpty()) {
                     throw new Commands.UsageException("--args-file must contain a non-empty "
                             + "JSON array of strings");
