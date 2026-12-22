@@ -44,6 +44,7 @@ final class MethodsCommand {
         List<DexUnit> units = load(input, apiOverride, era, false, skipped);
         Map<String, Row> rows = new LinkedHashMap<>();
         Set<String> defined = new java.util.HashSet<>();
+        Set<String> counted = new java.util.HashSet<>();
         int[] n = new int[4]; // matching, classes, methods, unreadable classes
         for (DexUnit unit : units) {
             Map<TypeId, Integer> typeIndex = index(unit.rr().cache().getTypes());
@@ -57,8 +58,11 @@ final class MethodsCommand {
                     if (calls) {
                         defined.add(References.key(id));
                     }
+                    // a class defined in two dexes is one method (the runtime loads the
+                    // first); counting it twice made total > shown and truncated true
                     if (!matches(owner, m.getName(), inClass, inName)
-                            || mask != 0 && (m.getAccessFlags() & mask) != mask || n[0]++ >= limit) {
+                            || mask != 0 && (m.getAccessFlags() & mask) != mask
+                            || !counted.add(References.key(id)) || n[0]++ >= limit) {
                         continue;
                     }
                     rows.putIfAbsent(References.key(id), new Row(unit.label(Json.obj("class", owner,

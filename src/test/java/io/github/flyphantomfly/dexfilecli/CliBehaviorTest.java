@@ -519,6 +519,18 @@ class CliBehaviorTest {
     }
 
     @Test
+    void aClassInTwoDexesIsCountedOnceByMethods(@TempDir Path dir) throws Exception {
+        byte[] api = ApkReadsTest.bytes(ApkReadsTest.API);
+        String apk = ApkReadsTest.zip(dir.resolve("dup.apk"), "classes.dex", api, "classes2.dex", api);
+        Map.Entry<Integer, String> r = runCli("methods", apk, "--class-filter", "p.Api");
+        assertEquals(0, r.getKey(), r.getValue());
+        Map<String, Object> out = jsonOf(r.getValue());
+        // total counted both copies, so a full list said truncated: true
+        assertEquals(((Number) out.get("shown")).intValue(), ((Number) out.get("total")).intValue(), r.getValue());
+        assertEquals(Boolean.FALSE, out.get("truncated"), r.getValue());
+    }
+
+    @Test
     void aMalformedJsonFileOfTheCallersIsAUsageError(@TempDir Path dir) throws Exception {
         Path dex = writeHello(dir);
         // these were kind "unexpected", exit 1: the code for an internal error
