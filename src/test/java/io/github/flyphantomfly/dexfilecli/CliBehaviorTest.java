@@ -453,4 +453,78 @@ class CliBehaviorTest {
         Map.Entry<Integer, String> joined = runCli("--args-file=" + list);
         assertEquals(0, joined.getKey(), joined.getValue());
     }
+
+    // ── 0.8.1: a pinned --api/--era the input's version cannot be read with ──
+
+    private static byte[] dexAt(DexVersion version, int api) {
+        WriteOptions opts = WriteOptions.defaultOptions().withDexVersion(version).withTargetApi(api)
+                .withTargetForArt(true);
+        return version.isDexContainer()
+                ? DexIO.writeDexContainer(opts, PatchOpsTest.trivialDex())
+                : DexIO.write(opts, PatchOpsTest.trivialDex());
+    }
+
+    @Test
+    void aPinTheVersionCannotBeReadWithIsAUsageError(@TempDir Path dir) throws Exception {
+        Path dex39 = dir.resolve("v39.dex");
+        Files.write(dex39, dexAt(DexVersion.DEX039, 28));
+        Path dex41 = dir.resolve("v41.dex");
+        Files.write(dex41, dexAt(DexVersion.DEX041, 35));
+        // --era dalvik on DEX039 used to leave an empty read ladder: a raw
+        // IndexOutOfBoundsException (exit 1); on a container the library's
+        // IllegalArgumentException escaped the same way
+        for (String[] args : new String[][]{
+                {"info", dex39.toString(), "--era", "dalvik"},
+                {"strings", dex39.toString(), "--era", "dalvik"},
+                {"validate", dex39.toString(), "--era", "dalvik"},
+                {"info", dex41.toString(), "--era", "dalvik"},
+                {"strings", dex41.toString(), "--era", "dalvik"},
+                {"convert", dex41.toString(), "--to", "035", "--era", "dalvik",
+                        "--out", dir.resolve("x.dex").toString()},
+                {"extract", dex41.toString(), "--era", "dalvik", "--out", dir.resolve("ex").toString()}}) {
+            Map.Entry<Integer, String> r = runCli(args);
+            assertEquals(2, r.getKey(), String.join(" ", args) + " -> " + r.getValue());
+            assertTrue(r.getValue().contains("--era dalvik"), r.getValue());
+        }
+        // --api below the version's window was invalid_dex (exit 4), as if the file were broken
+        for (Path in : List.of(dex39, dex41)) {
+            Map.Entry<Integer, String> r = runCli("info", in.toString(), "--api", "21");
+            assertEquals(2, r.getKey(), r.getValue());
+            assertTrue(r.getValue().contains("--api 21"), r.getValue());
+        }
+        // a pin inside the window still reads
+        assertEquals(0, runCli("info", dex39.toString(), "--era", "art").getKey());
+        assertEquals(0, runCli("info", dex39.toString(), "--api", "30").getKey());
+        assertEquals(0, runCli("info", dex41.toString(), "--api", "35", "--era", "art").getKey());
+    }
+
+    @Test
+    void anApkIsReadByTheEntryNamesArtLoads(@TempDir Path dir) throws Exception {
+        byte[] real = ApkReadsTest.bytes(ApkReadsTest.API);
+        byte[] decoy = ApkReadsTest.bytes(".class public Lq/Decoy;\n.super Ljava/lang/Object;\n"
+                + ".field public static final S:Ljava/lang/String; = \"decoy-only\"\n");
+        byte[] second = ApkReadsTest.bytes(ApkReadsTest.USER);
+        // classes1.dex and classes02.dex are never loaded by ART; the old pattern
+        // put them on the index of classes.dex and classes2.dex, and the one
+        // earlier in the zip hid the real entry
+        String apk = ApkReadsTest.zip(dir.resolve("decoy.apk"), "classes1.dex", decoy, "classes.dex", real,
+                "classes02.dex", decoy, "classes2.dex", second);
+        Map.Entry<Integer, String> r = runCli("strings", apk, "--limit", "500");
+        assertEquals(0, r.getKey(), r.getValue());
+        assertFalse(r.getValue().contains("decoy-only"), r.getValue());
+        assertTrue(r.getValue().contains("https://a.example/key"), r.getValue());
+        assertTrue(r.getValue().contains("https://b.example/key"), r.getValue());
+        Map.Entry<Integer, String> methods = runCli("methods", apk);
+        assertEquals(2, ((Number) jsonOf(methods.getValue()).get("dexes_scanned")).intValue(), methods.getValue());
+    }
+
+    @Test
+    void aMisspeltFlagIsRefusedEvenWhenTheOpMatchesNothing(@TempDir Path dir) throws Exception {
+        Path dex = writeHello(dir);
+        Path ops = dir.resolve("ops.json");
+        Files.writeString(ops, "[{\"op\":\"flip-flags\",\"class\":\"no.Such\",\"set\":[\"STATICC\"]}]");
+        Map.Entry<Integer, String> r = runCli("patch", dex.toString(), "--ops", ops.toString(), "--dry-run");
+        assertEquals(2, r.getKey(), r.getValue());
+        assertTrue(r.getValue().contains("STATICC"), r.getValue());
+    }
 }

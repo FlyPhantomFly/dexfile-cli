@@ -49,6 +49,40 @@ final class DexInput {
     }
 
     /**
+     * Why a pinned --api or --era cannot read *version*, or null when it can.
+     * Without this check a pin outside the version's api window reached the
+     * library: --era dalvik on DEX038+ left an empty read ladder (a raw
+     * IndexOutOfBoundsException, exit 1), and --api 21 on a container came
+     * back as invalid_dex, as if the file were broken.
+     */
+    static String pinConflict(DexVersion version, Integer apiOverride, String era) {
+        int min = version.getMinApi();
+        int max = version.getMaxApi();
+        String needs = version.name() + " needs api " + (min == max ? String.valueOf(min)
+                : max == Integer.MAX_VALUE ? min + " or later" : min + ".." + max);
+        if (apiOverride != null && (apiOverride < min || apiOverride > max)) {
+            return "--api " + apiOverride + " cannot read this input: " + needs;
+        }
+        if ("dalvik".equals(era) && (apiOverride != null ? apiOverride : min) > 20) {
+            return "--era dalvik reads api 20 and earlier, " + (apiOverride != null
+                    ? "not --api " + apiOverride : "and " + needs);
+        }
+        if ("art".equals(era) && (apiOverride != null ? apiOverride < 19 : max < 21)) {
+            return "--era art reads api 19 and later (21 and later without --api), " + (apiOverride != null
+                    ? "not --api " + apiOverride : "and " + needs);
+        }
+        return null;
+    }
+
+    /** A pinned --api or --era that cannot read *version* is a usage error. */
+    static void requirePin(DexVersion version, Integer apiOverride, String era) {
+        String conflict = pinConflict(version, apiOverride, era);
+        if (conflict != null) {
+            throw new UsageException(conflict);
+        }
+    }
+
+    /**
      * Read-API ladder: odex/hiddenapi interpretation depends on targetApi, and
      * minApi alone can be too low (e.g. a standard 035 dex carrying ART markers
      * refuses targetApi=1). Try modern interpretations first; the first that
@@ -127,6 +161,9 @@ final class DexInput {
 
     static ReadResult readAny(byte[] data, Integer apiOverride, String era, boolean deep) {
         DexVersion atZero = versionAt(data, 0);
+        if (atZero != null) {
+            requirePin(atZero, apiOverride, era);
+        }
         if (atZero != null && atZero.isDexContainer()) {
             Dex[] parts = DexIO.readDexContainer(readOptions(atZero, apiOverride, era), data, 0);
             int usedApi = apiOverride != null ? apiOverride : atZero.getMinApi();
@@ -155,10 +192,16 @@ final class DexInput {
             }
         }
         List<String> found = new ArrayList<>();
+        String pinned = null;
         for (int off : candidates) {
             DexVersion v = versionAt(data, off);
             if (found.size() < 8) {
                 found.add(v.name() + "@" + Integer.toHexString(off));
+            }
+            String conflict = pinConflict(v, apiOverride, era);
+            if (conflict != null) {
+                pinned = pinned != null ? pinned : conflict;
+                continue; // the pin rules this candidate out; another may still read
             }
             for (int api : apiLadder(v, apiOverride, era)) {
                 for (int contentOffset : new int[]{0, off}) {
@@ -168,6 +211,11 @@ final class DexInput {
                     }
                 }
             }
+        }
+        if (!found.isEmpty() && errors.isEmpty()) {
+            // every candidate was ruled out by the pin, none was tried
+            throw new UsageException(pinned + " (dex magic found at " + String.join(", ",
+                    found.subList(0, Math.min(3, found.size()))) + ")");
         }
         if (!found.isEmpty()) {
             String shown = String.join(", ", found.subList(0, Math.min(3, found.size())))
@@ -262,7 +310,14 @@ final class DexInput {
         }
     }
 
-    private static final java.util.regex.Pattern APK_DEX = java.util.regex.Pattern.compile("classes(\\d*)\\.dex");
+    /**
+     * The names ART loads: classes.dex, then classes2.dex, classes3.dex and on.
+     * The old pattern, classes(\d*).dex, also took classes1.dex and classes02.dex,
+     * which ART never opens; they sorted onto the index of classes.dex and
+     * classes2.dex, and the one earlier in the zip hid the one ART loads.
+     */
+    private static final java.util.regex.Pattern APK_DEX =
+            java.util.regex.Pattern.compile("classes([2-9]|[1-9]\\d+)?\\.dex");
 
     static boolean isApk(String input) {
         try (InputStream in = Files.newInputStream(Path.of(input))) {
@@ -279,6 +334,7 @@ final class DexInput {
         if (v == null || !v.isDexContainer()) {
             return List.of(readAny(data, apiOverride, era, deep));
         }
+        requirePin(v, apiOverride, era);
         int api = apiOverride != null ? apiOverride : v.getMinApi();
         List<ReadResult> out = new ArrayList<>();
         for (DexIO.DexReaderCache cache : DexIO.readDexContainerCache(readOptions(v, apiOverride, era), data, 0)) {
@@ -316,8 +372,8 @@ final class DexInput {
             TreeMap<Integer, ZipEntry> entries = new TreeMap<>();
             for (ZipEntry e : java.util.Collections.list(zip.entries())) {
                 var m = APK_DEX.matcher(e.getName());
-                if (m.matches() && m.group(1).length() < 6) {
-                    entries.putIfAbsent(m.group(1).isEmpty() ? 1 : Integer.parseInt(m.group(1)), e);
+                if (m.matches() && (m.group(1) == null || m.group(1).length() < 6)) {
+                    entries.putIfAbsent(m.group(1) == null ? 1 : Integer.parseInt(m.group(1)), e);
                 }
             }
             if (entries.isEmpty()) {
@@ -331,6 +387,9 @@ final class DexInput {
                     DexVersion v = versionAt(data, 0);
                     parts = readParts(data, apiOverride, era, deep || v == null || v.isCompact());
                 } catch (IOException | RuntimeException ex) {
+                    if (ex instanceof UsageException usage) {
+                        throw usage; // a pinned --api/--era the entry cannot be read with
+                    }
                     if (skipped == null) {
                         throw new DexIO.InvalidDexFile(e.getName() + ": " + ex.getMessage());
                     }

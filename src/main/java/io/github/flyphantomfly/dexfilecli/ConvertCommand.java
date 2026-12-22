@@ -31,6 +31,7 @@ final class ConvertCommand {
                 throw new UsageException("milestone target " + target.name()
                         + " cannot be written from a dex container — extract or convert to a flat version first");
             }
+            requirePin(atZero, apiOverride, era);
             WriteOpts wo = writeOptionsEx(target, apiOverride, era);
             Dex[] parts = DexIO.readDexContainer(readOptions(atZero, apiOverride, era), data, 0);
             int readApi = apiOverride != null ? apiOverride : atZero.getMinApi();

@@ -24,6 +24,7 @@ final class InfoCommand {
         byte[] data = readFile(file);
         DexVersion atZero = versionAt(data, 0);
         if (atZero != null && atZero.isDexContainer()) {
+            requirePin(atZero, apiOverride, era);
             Dex[] parts = DexIO.readDexContainer(readOptions(atZero, apiOverride, era), data, 0);
             List<Object> infos = new ArrayList<>();
             int readApi = apiOverride != null ? apiOverride : atZero.getMinApi();

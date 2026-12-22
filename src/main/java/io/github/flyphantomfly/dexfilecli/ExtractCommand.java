@@ -271,6 +271,7 @@ final class ExtractCommand {
         List<Object> out = new ArrayList<>();
         DexVersion v = versionAt(data, 0);
         if (v != null && v.isDexContainer()) {
+            requirePin(v, apiOverride, era); // outside the try: a bad pin is not a broken entry
             int readApi = apiOverride != null ? apiOverride : v.getMinApi();
             boolean readArt = readArtOf(readApi, era);
             Dex[] parts;
@@ -324,6 +325,8 @@ final class ExtractCommand {
         } catch (DexIO.InvalidDexFile e) {
             // a dex magic at offset 0 that does not read: broken, not "not a dex"
             throw new UnreadableDexException(e);
+        } catch (UsageException e) {
+            throw e; // a pinned --api/--era that cannot read it: the caller's mistake, not the entry's
         } catch (RuntimeException e) {
             // not dex content: not written, nothing added to out
             return out;

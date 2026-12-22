@@ -318,6 +318,11 @@ final class PatchCommand {
                 || list.stream().anyMatch(f -> !(f instanceof String))) {
             throw new UsageException(type + " field '" + key + "' must be a JSON array of flag names");
         }
+        // a misspelt flag used to fail only when the op matched something, so
+        // an op on a missing class reported matched 0 and hid the typo
+        for (Object flag : list) {
+            OpRewriter.flagValue((String) flag);
+        }
     }
 
     /** Short rendering of an offending JSON value for usage messages. */
