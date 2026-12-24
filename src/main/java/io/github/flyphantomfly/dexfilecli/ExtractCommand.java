@@ -52,6 +52,7 @@ final class ExtractCommand {
         List<Object> dexes = new ArrayList<>();
         List<Object> skipped = new ArrayList<>();
         List<Object> duplicateEntries = new ArrayList<>();
+        List<Object> notes = new ArrayList<>();
         java.util.Set<String> usedEntryNames = new java.util.HashSet<>();
 
         // sniff: only the first 4 bytes decide zip vs dex (the whole file is
@@ -60,7 +61,12 @@ final class ExtractCommand {
             byte[] magic = new byte[4];
             int n = sniff.readNBytes(magic, 0, 4);
             if (n == 4 && magic[0] == 'P' && magic[1] == 'K' && magic[2] == 3 && magic[3] == 4) {
-                try (ZipFile zip = new ZipFile(Path.of(input).toFile())) {
+                try (ZipCompat.Opened opened = ZipCompat.open(Path.of(input))) {
+                    ZipFile zip = opened.zip();
+                    if (opened.flagCleared()) {
+                        notes.add("entries were flagged \"encrypted\"; the flag was cleared to "
+                                + "read them, as Android's loader ignores it");
+                    }
                     Enumeration<? extends ZipEntry> entries = zip.entries();
                     while (entries.hasMoreElements()) {
                         ZipEntry entry = entries.nextElement();
@@ -93,7 +99,24 @@ final class ExtractCommand {
                             continue;
                         }
                         Path target = out.resolve(extractName).normalize();
-                        Files.createDirectories(target.getParent());
+                        // One entry whose name cannot become a folder — "classes.dex/x.dex"
+                        // when classes.dex is already a file, or a name the filesystem
+                        // refuses — used to abort the whole extract from here, hiding
+                        // every real dex and leaving a half-filled folder. Report this
+                        // entry and keep going. A failure to make the output folder
+                        // itself is still fatal: it is the caller's path, not the
+                        // archive's, and no entry could be written.
+                        try {
+                            Files.createDirectories(target.getParent());
+                        } catch (IOException e) {
+                            if (target.getParent().equals(out)) {
+                                throw new UsageException("cannot create output folder '" + out
+                                        + "': " + e.getMessage());
+                            }
+                            skipped.add(Json.obj("name", entry.getName(), "reason", "cannot_write",
+                                    "error", String.valueOf(e.getMessage())));
+                            continue;
+                        }
                         byte[] dexBytes;
                         try (InputStream in = zip.getInputStream(entry)) {
                             dexBytes = readBounded(in, capBytes, entry.getName());
@@ -199,6 +222,9 @@ final class ExtractCommand {
                             + "(duplicates, aliases like sub/../x.dex, or a container part's name); "
                             + "each copy was written under its own .dupN name so nothing was overwritten",
                     "entries", duplicateEntries));
+        }
+        if (!notes.isEmpty()) {
+            result.put("notes", notes);
         }
         return result;
     }
@@ -321,6 +347,14 @@ final class ExtractCommand {
         try {
             // shallow read: extract only needs the section counts for its report
             ReadResult rr = readAny(data, apiOverride, era, false);
+            if (rr.headerOffset() != 0) {
+                // A wrapped dex (a vdex, a packer's own container): the bytes to
+                // write are the dex's own, from the magic to its file_size, and
+                // there may be several. Writing `data` here copied the whole
+                // wrapper — a 19 MB "boot-framework.vdex.dex" starting "vdex019",
+                // which no dex tool reads — and mentioned only the first dex.
+                return extractWrapped(data, label, dir, apiOverride, era, reserved);
+            }
             info = Json.obj("version", rr.version().name(), "classes", rr.cache().getClasses().size());
         } catch (DexIO.InvalidDexFile e) {
             // a dex magic at offset 0 that does not read: broken, not "not a dex"
@@ -337,6 +371,52 @@ final class ExtractCommand {
         // not_a_dex, rc 3 — instead of the usage error 0.4.0 gave.
         writeFile(path, data);
         out.add(Json.obj("name", name, "path", path, "info", info));
+        return out;
+    }
+
+    /**
+     * Write each dex a wrapper holds, cut to that dex's own {@code file_size}.
+     *
+     * <p>A compact dex (cdex) keeps its strings and code in a shared data
+     * section outside its own {@code file_size}, so the slice is not a dex that
+     * reads on its own. Such a part is reported, not written, and the note says
+     * to run {@code convert}, which rebuilds it as a standard dex.
+     */
+    static List<Object> extractWrapped(byte[] data, String label, String dir, Integer apiOverride,
+                                       String era, java.util.Set<String> reserved) {
+        List<Object> out = new ArrayList<>();
+        List<DexInput.Blob> blobs = DexInput.wrappedBlobs(data, apiOverride, era, false);
+        String base = label.endsWith(".dex") ? label.substring(0, label.length() - 4) : label;
+        for (int i = 0; i < blobs.size(); i++) {
+            DexInput.Blob blob = blobs.get(i);
+            String wanted = blobs.size() == 1 ? base + ".dex" : base + ".part" + i + ".dex";
+            String name = reserveName(wanted, reserved);
+            String path = Path.of(dir, name).toString();
+            Map<String, Object> info = Json.obj(
+                    "version", blob.version().name(),
+                    "classes", blob.read().cache().getClasses().size(),
+                    "offset", "0x" + Integer.toHexString(blob.offset()));
+            if (blob.version().isCompact() || blob.fileSize() <= 0) {
+                // nothing is written: a copy that does not read as a dex is worse
+                // than an honest refusal
+                info.put("written", false);
+                info.put("reason", blob.version().isCompact()
+                        ? "a compact dex keeps its data in a shared section outside its own "
+                          + "file_size, so these bytes are not a dex on their own — run convert "
+                          + "to rebuild it as a standard dex"
+                        : "the dex header's file_size does not describe bytes this file holds");
+                out.add(info);
+                continue;
+            }
+            byte[] slice = java.util.Arrays.copyOfRange(data, blob.offset(),
+                    blob.offset() + blob.fileSize());
+            if (!name.equals(wanted)) {
+                info.put("renamed_from", wanted);
+            }
+            info.put("wrapped_part", true);
+            writeFile(path, slice);
+            out.add(Json.obj("name", name, "path", path, "info", info));
+        }
         return out;
     }
 }
