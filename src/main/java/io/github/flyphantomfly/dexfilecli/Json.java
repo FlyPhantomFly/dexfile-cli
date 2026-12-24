@@ -83,7 +83,12 @@ public final class Json {
                 case '\r' -> sb.append("\\r");
                 case '\t' -> sb.append("\\t");
                 default -> {
-                    if (c < 0x20) {
+                    // An unpaired surrogate is not encodable as UTF-8: appended
+                    // raw it reaches the writer and is replaced by '?', so two
+                    // different strings printed the same and the output could
+                    // not be fed back to replace-const-string. A dex string is
+                    // MUTF-8 and may hold one, so escape it instead.
+                    if (c < 0x20 || isUnpairedSurrogate(s, i, c)) {
                         sb.append(String.format("\\u%04x", (int) c));
                     } else {
                         sb.append(c);
@@ -92,6 +97,17 @@ public final class Json {
             }
         }
         sb.append('"');
+    }
+
+    /** Whether the char at {@code i} is a surrogate with no partner beside it. */
+    private static boolean isUnpairedSurrogate(String s, int i, char c) {
+        if (Character.isHighSurrogate(c)) {
+            return i + 1 >= s.length() || !Character.isLowSurrogate(s.charAt(i + 1));
+        }
+        if (Character.isLowSurrogate(c)) {
+            return i == 0 || !Character.isHighSurrogate(s.charAt(i - 1));
+        }
+        return false;
     }
 
     /** Convenience: ordered object builder. */

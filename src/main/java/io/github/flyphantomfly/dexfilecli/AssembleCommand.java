@@ -29,7 +29,7 @@ final class AssembleCommand {
         try {
             smali = Files.readString(Path.of(smaliPath), StandardCharsets.UTF_8);
         } catch (IOException e) {
-            throw new UsageException("cannot read '" + smaliPath + "': " + e.getMessage());
+            throw new UsageException("cannot read '" + smaliPath + "': " + DexInput.ioReason(e));
         }
         return assembleText(smali, outPath, smaliPath, apiOverride, era);
     }

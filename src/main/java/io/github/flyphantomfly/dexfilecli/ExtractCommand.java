@@ -167,7 +167,7 @@ final class ExtractCommand {
                         }
                     }
                 } catch (IOException e) {
-                    throw new UsageException("cannot read zip '" + input + "': " + e.getMessage());
+                    throw new UsageException("cannot read zip '" + input + "': " + DexInput.ioReason(e));
                 }
             } else {
                 // F-22: check the file size BEFORE reading it — a bare .dex
@@ -177,7 +177,7 @@ final class ExtractCommand {
                 try {
                     fileBytes = Files.size(inPath);
                 } catch (IOException e) {
-                    throw new UsageException("cannot read '" + input + "': " + e.getMessage());
+                    throw new UsageException("cannot read '" + input + "': " + DexInput.ioReason(e));
                 }
                 if (capMb > 0 && fileBytes > capBytes) {
                     throw new UsageException("input is " + fileBytes / (1024 * 1024)
@@ -201,7 +201,7 @@ final class ExtractCommand {
                 dexes.addAll(written);
             }
         } catch (IOException e) {
-            throw new UsageException("cannot read '" + input + "': " + e.getMessage());
+            throw new UsageException("cannot read '" + input + "': " + DexInput.ioReason(e));
         }
         if (dexes.isEmpty() && skipped.isEmpty()) {
             throw new DexIO.NotADexFile("no .dex entries inside '" + input + "'");
@@ -268,6 +268,18 @@ final class ExtractCommand {
         Path resolved = outDir.resolve(entryName).normalize();
         if (!resolved.startsWith(outDir) || resolved.equals(outDir)) {
             return "escapes_out_dir";
+        }
+        // A single path component over 255 bytes is longer than ext4, xfs, apfs
+        // and ntfs allow, so the write fails with "File name too long" — and one
+        // such asset name used to abort the whole extract before classes.dex was
+        // reached. The limit is the archive's problem, not the caller's, so this
+        // entry is reported and the rest go on. Deciding by name keeps every
+        // other write failure (a directory in the way, a full disk) the usage
+        // error it has always been.
+        for (Path part : Path.of(entryName)) {
+            if (part.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 255) {
+                return "cannot_write";
+            }
         }
         return null;
     }

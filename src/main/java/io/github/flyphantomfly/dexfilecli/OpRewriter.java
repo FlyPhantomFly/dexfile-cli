@@ -69,6 +69,18 @@ final class OpRewriter extends DexRewriter {
     private final Set<String> inputClasses = new HashSet<>();
     /** Each member reference the pass rewrote, by its key before and after, so a report can follow it. */
     final Map<String, String> rewrittenRefs = new HashMap<>();
+
+    /**
+     * Classes this pass renamed, old name to new.
+     *
+     * <p>Every reference the input held is rewritten with them, so a reference
+     * to an old name left in the output came from smali text the pass inserted
+     * verbatim — an add-class, add-method or replace-method-body body naming a
+     * class the same ops file renamed. That text is not rewritten (the parser
+     * sees it after the plan is built), so the patched dex called a class that
+     * no longer exists, with rc 0 and no note.
+     */
+    final Map<String, String> renamedAway = new java.util.TreeMap<>();
     /** The classes the delete-class ops removed. */
     final Set<TypeId> deleted = new HashSet<>();
 
@@ -335,6 +347,7 @@ final class OpRewriter extends DexRewriter {
         for (Map<String, Object> op : opsOf("rename")) {
             if ("class".equals(op.get("target")) && matches(op, "class", value.getName())) {
                 result = classType(String.valueOf(op.get("new_name")));
+                renamedAway.put(value.getName(), result.getName());
                 bump(op);
             }
         }
@@ -456,7 +469,7 @@ final class OpRewriter extends DexRewriter {
             if (classHit(op, ownerName()) && matches(op, "method", value.getName())
                     && descriptorHit(op, descriptor)) {
                 try {
-                    String body = String.valueOf(op.get("smali")).strip();
+                    String body = dropLeadingComments(String.valueOf(op.get("smali")).strip());
                     // N2: a full ".method … .end method" block is accepted
                     // syntactically, but the vendored Smali cannot parse a
                     // truncated block (reproduced: 'line 4:21: unexpected
@@ -579,8 +592,17 @@ final class OpRewriter extends DexRewriter {
 
     private final ThreadLocal<String> currentClass = ThreadLocal.withInitial(() -> "");
 
-    /** One dex of the input: deletions, the rewrite, and the classes the add ops put in it. */
-    Dex rewriteUnit(DexUnit unit, Dex source, boolean first) {
+    /**
+     * One dex of the input: deletions, the rewrite, and the classes the add ops put in it.
+     *
+     * @param first        this is the first dex of the whole input
+     * @param firstOfEntry this is the first dex of its own file or zip entry — a
+     *                     container entry has several, and all of them answer to
+     *                     the entry's name, so without this an add op naming
+     *                     {@code "dex": "classes.dex"} put its class in every
+     *                     part and validate then found a duplicate_class
+     */
+    Dex rewriteUnit(DexUnit unit, Dex source, boolean first, boolean firstOfEntry) {
         changed = false;
         List<ClassDef> out = new ArrayList<>();
         for (ClassDef cls : source.getClasses()) {
@@ -599,7 +621,9 @@ final class OpRewriter extends DexRewriter {
         }
         for (var e : added.entrySet()) {
             Object dex = e.getKey().get("dex");
-            if (dex == null ? first : dex.equals(unit.dex()) || dex.equals(unit.entry())) {
+            if (dex == null ? first
+                    : dex.equals(unit.dex())
+                      || (dex.equals(unit.entry()) && firstOfEntry)) {
                 currentClass.set(e.getValue().getType().getName());
                 bump(e.getKey());
                 out.add(e.getValue());
@@ -647,6 +671,31 @@ final class OpRewriter extends DexRewriter {
 
     private String ownerName() {
         return currentClass.get();
+    }
+
+    /**
+     * Drop the blank and {@code #} comment lines above the first directive.
+     *
+     * <p>A full {@code .method … .end method} block is told from a bare body by
+     * its first line, so a comment above the header made the whole block look
+     * like a fragment: it was wrapped in the synthetic frame with the real
+     * {@code .method} still inside, and failed "unexpected token: .method".
+     * Comments above the header carry nothing the replacement needs — the header
+     * line itself is dropped either way.
+     */
+    static String dropLeadingComments(String smali) {
+        String rest = smali;
+        while (true) {
+            String trimmed = rest.stripLeading();
+            if (!trimmed.startsWith("#")) {
+                return trimmed;
+            }
+            int newline = trimmed.indexOf('\n');
+            if (newline < 0) {
+                return ""; // comments only: no body at all
+            }
+            rest = trimmed.substring(newline + 1);
+        }
     }
 
     /**
