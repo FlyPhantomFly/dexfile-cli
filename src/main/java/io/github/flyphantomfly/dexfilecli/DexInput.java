@@ -227,6 +227,67 @@ final class DexInput {
         throw new DexIO.NotADexFile("no readable dex magic found (flat, container, or wrapped)");
     }
 
+    /** One dex found inside a wrapper, and where it sits. */
+    record Blob(int offset, int fileSize, DexVersion version, ReadResult read) {
+    }
+
+    /** header_item.file_size, 32 bytes into a dex header; -1 when it is not usable. */
+    static int dexFileSize(byte[] data, int off) {
+        if (off < 0 || off + 36 > data.length) {
+            return -1;
+        }
+        long size = (data[off + 32] & 0xFFL)
+                | ((data[off + 33] & 0xFFL) << 8)
+                | ((data[off + 34] & 0xFFL) << 16)
+                | ((data[off + 35] & 0xFFL) << 24);
+        if (size < 0x70 || off + size > data.length) {
+            return -1; // a header that does not describe bytes this file holds
+        }
+        return (int) size;
+    }
+
+    /**
+     * Every readable dex inside a wrapper, in file order.
+     *
+     * <p>{@link #readAny} returns the first blob its magic scan can read, so a
+     * vdex holding several dexes was reported — and extracted — as if it held
+     * one, and the rest were not mentioned at all. This reports them all.
+     *
+     * <p>A candidate that falls inside a blob already read is skipped: a dex's
+     * own string data can contain the eight bytes of a dex magic, and such a
+     * match is not another dex.
+     */
+    static List<Blob> wrappedBlobs(byte[] data, Integer apiOverride, String era, boolean deep) {
+        List<Blob> out = new ArrayList<>();
+        int covered = -1;
+        for (int off = 0; off + 8 <= data.length; off++) {
+            if (off <= covered) {
+                continue;
+            }
+            DexVersion v = versionAt(data, off);
+            if (v == null || v.isDexContainer() || pinConflict(v, apiOverride, era) != null) {
+                continue;
+            }
+            List<String> errors = new ArrayList<>();
+            ReadResult rr = null;
+            for (int api : apiLadder(v, apiOverride, era)) {
+                rr = tryRead(data, v, off, 0, api, era, deep, errors);
+                if (rr != null) {
+                    break;
+                }
+            }
+            if (rr == null) {
+                continue;
+            }
+            int size = dexFileSize(data, off);
+            out.add(new Blob(off, size, v, rr));
+            if (size > 0) {
+                covered = off + size - 1;
+            }
+        }
+        return out;
+    }
+
     static DexVersion versionAt(byte[] data, int off) {
         // A2: an empty (0-byte) input indexes data[off] unguarded — an empty
         // file, or an empty .dex entry inside a zip, must read as "no magic"
@@ -257,6 +318,29 @@ final class DexInput {
         return null;
     }
 
+
+    /**
+     * Read the id tables now, while the caller is still inside its try.
+     *
+     * <p>The reader is lazy: a bad {@code string_ids}, {@code type_ids},
+     * {@code field_ids} or {@code method_ids} offset only throws when a command
+     * first walks that table, which happens inside the visitor — past the
+     * per-entry catch. One such entry therefore failed {@code strings},
+     * {@code xrefs} and {@code methods} for a whole APK, while a bad class or
+     * bad code in the same entry was reported in {@code skipped} as the README
+     * promises. Touching the tables here costs a bounded read and puts the
+     * failure where it can be reported per entry.
+     */
+    static void readIdTables(ReadResult rr) {
+        DexIO.DexReaderCache cache = rr.cache();
+        if (cache == null) {
+            return;
+        }
+        cache.getStrings();
+        cache.getTypes();
+        cache.getFields();
+        cache.getMethods();
+    }
 
     static Dex cacheToDex(DexIO.DexReaderCache cache) {
         // Dex.of() re-validates access flags and rejects real-world quirks (e.g. fields
@@ -368,7 +452,8 @@ final class DexInput {
             }
             return;
         }
-        try (ZipFile zip = new ZipFile(Path.of(input).toFile())) {
+        try (ZipCompat.Opened opened = ZipCompat.open(Path.of(input))) {
+            ZipFile zip = opened.zip();
             TreeMap<Integer, ZipEntry> entries = new TreeMap<>();
             for (ZipEntry e : java.util.Collections.list(zip.entries())) {
                 var m = APK_DEX.matcher(e.getName());
@@ -386,6 +471,9 @@ final class DexInput {
                             ExtractCommand.DEFAULT_MAX_ENTRY_MB * 1024L * 1024L, e.getName());
                     DexVersion v = versionAt(data, 0);
                     parts = readParts(data, apiOverride, era, deep || v == null || v.isCompact());
+                    for (ReadResult rr : parts) {
+                        readIdTables(rr);
+                    }
                 } catch (IOException | RuntimeException ex) {
                     if (ex instanceof UsageException usage) {
                         throw usage; // a pinned --api/--era the entry cannot be read with
