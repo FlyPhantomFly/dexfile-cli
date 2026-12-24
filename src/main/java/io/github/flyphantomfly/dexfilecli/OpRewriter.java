@@ -1,5 +1,6 @@
 package io.github.flyphantomfly.dexfilecli;
 
+import com.v7878.dex.AccessFlag;
 import com.v7878.dex.DexIO;
 import com.v7878.dex.ReferenceType;
 import com.v7878.dex.immutable.Annotation;
@@ -485,9 +486,11 @@ final class OpRewriter extends DexRewriter {
                         // the vendored Smali (upstream main) parses full methods
                         // only — wrap a bare body fragment in a synthetic frame
                         // (F-15: the frame carries result's name/proto so a
-                        // rename op in the same pass survives)
-                        body = ".method public synthetic " + result.getName()
-                                + result.getProto().getDescriptor() + "\n"
+                        // rename op in the same pass survives). The frame numbers
+                        // the p registers: a static method has no `this`, so its
+                        // first parameter is p0.
+                        body = ".method public " + (isStatic(result) ? "static " : "") + "synthetic "
+                                + result.getName() + result.getProto().getDescriptor() + "\n"
                                 + body + "\n.end method";
                     }
                     MethodDef parsed = SmaliIO.parseMethod(body);
@@ -646,6 +649,10 @@ final class OpRewriter extends DexRewriter {
         String last = words[words.length - 1];
         int open = last.indexOf('(');
         return open > 0 && last.indexOf(')') > open ? last : null;
+    }
+
+    private static boolean isStatic(MethodDef m) {
+        return (m.getAccessFlags() & AccessFlag.STATIC.value()) != 0;
     }
 
     private int applyFlags(int current, Map<String, Object> op) {

@@ -294,6 +294,29 @@ class PatchFeaturesTest {
     }
 
     @Test
+    void aStaticMethodsBodyNumbersItsParametersFromP0() throws Exception {
+        String in = dexOf("static", """
+                .class public Lp/S;
+                .super Ljava/lang/Object;
+                .method public static run(Lp/S;)V
+                    .registers 1
+                    return-void
+                .end method
+                .method public bar()V
+                    .registers 1
+                    return-void
+                .end method
+                """);
+        String body = ".locals 0\ninvoke-virtual {p0}, Lp/S;->bar()V\nreturn-void";
+        for (String smali : List.of(body, ".method public static run(Lp/S;)V\n" + body + "\n.end method")) {
+            patchFile(in, "out.dex", false, Json.obj("op", "replace-method-body", "class", "p.S",
+                    "method", "run", "smali", smali));
+            assertHas(smali("p.S"), ".registers 1", "invoke-virtual {p0}, Lp/S;->bar()V");
+            assertValid();
+        }
+    }
+
+    @Test
     void aFrameworkParentIsReported() throws Exception {
         String cls = """
                 .class public Lp/A;
