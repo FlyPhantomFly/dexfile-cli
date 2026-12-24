@@ -36,8 +36,14 @@ final class References {
         NOT_IN_FILE
     }
 
-    private static final Set<String> OBJECT_METHODS = Set.of("<init>", "clone", "equals", "finalize",
-            "getClass", "hashCode", "notify", "notifyAll", "toString", "wait");
+    /**
+     * What a reference through any class can reach in java.lang.Object, by name
+     * and descriptor. ART looks a constructor up through the superclasses like
+     * any method, so Object's {@code <init>()V} is one of them.
+     */
+    static final Set<String> OBJECT_METHODS = Set.of("<init>()V", "clone()Ljava/lang/Object;",
+            "equals(Ljava/lang/Object;)Z", "finalize()V", "getClass()Ljava/lang/Class;", "hashCode()I",
+            "notify()V", "notifyAll()V", "toString()Ljava/lang/String;", "wait()V", "wait(J)V", "wait(JI)V");
 
     private final Map<TypeId, ClassDef> classes;
 
@@ -67,7 +73,7 @@ final class References {
                 }
             }
             return false;
-        }, OBJECT_METHODS.contains(id.getName()));
+        }, OBJECT_METHODS.contains(id.getName() + id.getProto().getDescriptor()));
     }
 
     Lookup lookup(FieldId id) {
