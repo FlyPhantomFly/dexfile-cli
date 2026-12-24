@@ -11,7 +11,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** What validate and patch say about references that reach nothing. */
+/** What validate and patch say about references that reach nothing, or reach a class a patch deleted. */
 @SuppressWarnings("unchecked")
 class ReferenceReportsTest {
 
@@ -45,6 +45,7 @@ class ReferenceReportsTest {
                 return-void
             .end method
             """;
+    private static final String CALLS_GONE = "invoke-static {}, Lp/Foo;->gone()V";
 
     @TempDir
     Path dir;
@@ -105,5 +106,52 @@ class ReferenceReportsTest {
                 ".registers 2\nnew-instance v0, Lp/Foo;\ninvoke-direct {v0}, Lp/Foo;-><init>()V\nconst/4 v1, 0x1\n"
                         + "invoke-virtual {v0, v1}, Lp/Foo;->toString(I)Ljava/lang/String;\nreturn-void"));
         assertHas(Json.encode(patched.get("new_unresolved_references")), "Lp/Foo;->toString(I)Ljava/lang/String;");
+    }
+
+    @Test
+    void aBrokenReferenceSwappedForAnotherIsNew() throws Exception {
+        // other() called the missing gone(); now it calls the missing gone2(): one before, one after
+        Map<String, Object> out = patch(dex("swap", FOO, MAIN + OTHER.formatted(CALLS_GONE)),
+                body("p.Main", "other", ".locals 0\ninvoke-static {}, Lp/Foo;->gone2()V\nreturn-void"));
+        Map<String, Object> report = (Map<String, Object>) out.get("new_unresolved_references");
+        assertNotNull(report, out.toString());
+        assertEquals(List.of("Lp/Foo;->gone2()V"), report.get("sample"));
+        assertEquals(1, report.get("new"));
+    }
+
+    @Test
+    void aRenamedClassKeepsItsOldBrokenReferencesOld() throws Exception {
+        // gone() was broken before the rename and is Lp/Bar;->gone()V after it: only gone2() is new
+        String in = dex("renamed", FOO, MAIN + OTHER.formatted(CALLS_GONE), """
+                .class public Lp/Extra;
+                .super Ljava/lang/Object;
+                .method public static more()V
+                    .registers 0
+                    return-void
+                .end method
+                """);
+        Map<String, Object> out = patch(in, Json.obj("op", "rename", "target", "class", "class", "p.Foo",
+                "new_name", "p.Bar"), body("p.Extra", "more", ".locals 0\ninvoke-static {}, Lp/Bar;->gone2()V\nreturn-void"));
+        Map<String, Object> report = (Map<String, Object>) out.get("new_unresolved_references");
+        assertNotNull(report, out.toString());
+        assertEquals(List.of("Lp/Bar;->gone2()V"), report.get("sample"));
+    }
+
+    @Test
+    void deletingAClassThatIsStillCalledIsReported() throws Exception {
+        String in = dex("delete", FOO, MAIN);
+        Map<String, Object> out = patch(in, Json.obj("op", "delete-class", "class", "p.Foo"));
+        Map<String, Object> report = (Map<String, Object>) out.get("references_to_deleted_classes");
+        assertNotNull(report, out.toString());
+        assertEquals(List.of("p.Foo"), report.get("classes"));
+        assertEquals(List.of("Lp/Foo;->bar()V"), report.get("sample"));
+        // a class the same pass puts back is not gone, added or renamed onto the name
+        Map<String, Object> replaced = patch(in, Json.obj("op", "delete-class", "class", "p.Foo"),
+                Json.obj("op", "add-class", "smali", FOO));
+        assertFalse(replaced.containsKey("references_to_deleted_classes"), replaced.toString());
+        Map<String, Object> renamed = patch(dex("twin", FOO, MAIN, FOO.replace("Lp/Foo;", "Lp/Twin;")),
+                Json.obj("op", "delete-class", "class", "p.Foo"),
+                Json.obj("op", "rename", "target", "class", "class", "p.Twin", "new_name", "p.Foo"));
+        assertFalse(renamed.containsKey("references_to_deleted_classes"), renamed.toString());
     }
 }

@@ -4,6 +4,9 @@ import com.v7878.dex.DexIO;
 import com.v7878.dex.DexVersion;
 import com.v7878.dex.immutable.ClassDef;
 import com.v7878.dex.immutable.Dex;
+import com.v7878.dex.immutable.FieldId;
+import com.v7878.dex.immutable.MethodId;
+import com.v7878.dex.immutable.TypeId;
 import io.github.flyphantomfly.dexfilecli.Commands.UsageException;
 
 import java.io.IOException;
@@ -11,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -181,19 +185,65 @@ final class PatchCommand {
                     + (headerMissed ? "; a replace-method-body block's .method header must name "
                     + "the signature of the method it replaces (see left_alone)" : ""));
         }
-        if (brokenAfter.size() > brokenBefore.size()) {
-            Set<String> added = new TreeSet<>(brokenAfter);
-            added.removeAll(brokenBefore);
+        // one the input already had is not new, under the name the pass gave it
+        Set<String> added = new TreeSet<>(brokenAfter);
+        brokenBefore.forEach(key -> added.remove(rewriter.rewrittenRefs.getOrDefault(key, key)));
+        if (!added.isEmpty()) {
             out.put("new_unresolved_references", Json.obj(
-                    "before", brokenBefore.size(), "after", brokenAfter.size(),
+                    "before", brokenBefore.size(), "after", brokenAfter.size(), "new", added.size(),
                     "sample", added.stream().limit(References.SAMPLE).toList(),
                     "message", "the patched dex refers to members its own classes no longer have — "
                             + "check the ops before using it"));
+        }
+        Map<String, Object> gone = deletedButReferenced(rewriter, after);
+        if (gone != null) {
+            out.put("references_to_deleted_classes", gone);
         }
         if (!scans.isEmpty()) {
             attachScan(out, aggregateScans(scans, scans.get(0).readApi(), scans.get(0).readArt()), overridden);
         }
         return out;
+    }
+
+    /**
+     * The classes the delete-class ops removed that the output still names, and
+     * the member references into them, or null when there are none. A deletion
+     * may be meant (dead code), so this is a report, not a refusal.
+     */
+    private static Map<String, Object> deletedButReferenced(OpRewriter rewriter, List<DexIO.DexReaderCache> after) {
+        Set<TypeId> deleted = new HashSet<>(rewriter.deleted);
+        // an added class or a class renamed onto the name takes its place
+        after.forEach(dex -> dex.getClassHeaders().forEach(cls -> deleted.remove(cls.getType())));
+        if (deleted.isEmpty()) {
+            return null;
+        }
+        Set<String> classes = new TreeSet<>();
+        Set<String> members = new TreeSet<>();
+        for (DexIO.DexReaderCache dex : after) {
+            for (TypeId type : dex.getTypes()) {
+                TypeId base = type.isArray() ? type.baseType() : type;
+                if (deleted.contains(base)) {
+                    classes.add(base.getName());
+                }
+            }
+            for (MethodId id : dex.getMethods()) {
+                if (deleted.contains(id.getDeclaringClass())) {
+                    members.add(References.key(id));
+                }
+            }
+            for (FieldId id : dex.getFields()) {
+                if (deleted.contains(id.getDeclaringClass())) {
+                    members.add(References.key(id));
+                }
+            }
+        }
+        if (classes.isEmpty()) {
+            return null;
+        }
+        return Json.obj("classes", new ArrayList<>(classes), "members", members.size(),
+                "sample", members.stream().limit(References.SAMPLE).toList(),
+                "message", "the patched dex still refers to classes the ops deleted — they fail at run time "
+                        + "unless that code is never reached");
     }
 
     static final List<String> OPS = List.of("replace-const-string", "rename", "retarget-invoke", "flip-flags",

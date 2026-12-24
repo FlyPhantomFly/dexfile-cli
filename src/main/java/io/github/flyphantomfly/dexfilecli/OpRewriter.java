@@ -67,6 +67,10 @@ final class OpRewriter extends DexRewriter {
 
     /** The dotted names of the classes the input defines. */
     private final Set<String> inputClasses = new HashSet<>();
+    /** Each member reference the pass rewrote, by its key before and after, so a report can follow it. */
+    final Map<String, String> rewrittenRefs = new HashMap<>();
+    /** The classes the delete-class ops removed. */
+    final Set<TypeId> deleted = new HashSet<>();
 
     /** *inputs* are the dexes *classes* come from: the renames must leave each of their references on its member. */
     OpRewriter(List<Map<String, Object>> ops, List<ClassDef> classes, List<DexIO.DexReaderCache> inputs) {
@@ -370,6 +374,7 @@ final class OpRewriter extends DexRewriter {
             TypeId retargeted = retargetClass(value.getDeclaringClass());
             result = MethodId.of(retargeted, value.getName(), proto);
         }
+        rewrittenRefs.put(References.key(value), References.key(result));
         return result;
     }
 
@@ -397,6 +402,7 @@ final class OpRewriter extends DexRewriter {
             TypeId retargeted = retargetClass(value.getDeclaringClass());
             result = FieldId.of(retargeted, value.getName(), type);
         }
+        rewrittenRefs.put(References.key(value), References.key(result));
         return result;
     }
 
@@ -577,6 +583,7 @@ final class OpRewriter extends DexRewriter {
                 if (classHit(op, cls.getType().getName())) {
                     bump(op);
                     delete = true;
+                    deleted.add(cls.getType());
                 }
             }
             if (!delete) {
