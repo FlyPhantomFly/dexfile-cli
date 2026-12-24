@@ -75,7 +75,7 @@ final class PatchCommand {
             sources.add(toModernIfNeeded(unit.rr().version(), unit.rr().dex()));
             classes.addAll(sources.get(sources.size() - 1).getClasses());
         }
-        OpRewriter rewriter = new OpRewriter(ops, classes);
+        OpRewriter rewriter = new OpRewriter(ops, classes, units.stream().map(u -> u.rr().cache()).toList());
         for (Map<String, Object> op : ops) {
             Object dex = op.get("dex");
             if (dex != null && units.stream().noneMatch(u -> dex.equals(u.dex()) || dex.equals(u.entry()))) {

@@ -159,6 +159,140 @@ class PatchFeaturesTest {
         assertHas(refused(rename("method", "p.Child", "check", "other")), "other()Z");
     }
 
+    private String dexOf(String name, String... classes) throws Exception {
+        return Files.write(dir.resolve(name + ".dex"), ApkReadsTest.bytes(classes)).toString();
+    }
+
+    private String refusedOn(String in, Object... ops) {
+        String message = assertThrows(Commands.UsageException.class,
+                () -> patchFile(in, "out.dex", false, ops)).getMessage();
+        assertFalse(Files.exists(dir.resolve("out.dex")));
+        return message;
+    }
+
+    @Test
+    void aRenameMayNotJoinAMethodToAnInterfaceASubclassAdds() throws Exception {
+        String iface = """
+                .class public interface abstract Lp/J;
+                .super Ljava/lang/Object;
+                .method public abstract %s()I
+                .end method
+                """;
+        String cls = """
+                .class public Lp/A;
+                .super Ljava/lang/Object;
+                .method public %s()I
+                    .registers 2
+                    const/4 v0, 0x1
+                    return v0
+                .end method
+                """;
+        String sub = """
+                .class public abstract Lp/B;
+                .super Lp/A;
+                .implements Lp/J;
+                """;
+        // B extends A implements J: once A's method takes J's name, it implements J for every B
+        String toIface = dexOf("join", iface.formatted("x"), cls.formatted("m"), sub);
+        assertHas(refusedOn(toIface, rename("method", "p.A", "m", "x")), "share a slot with p.J->x()I");
+        // and the other way: J's method onto the name A has
+        String toClass = dexOf("join2", iface.formatted("y"), cls.formatted("x"), sub);
+        assertHas(refusedOn(toClass, rename("method", "p.J", "y", "x")), "share a slot with p.A->x()I");
+    }
+
+    @Test
+    void aRenameOntoAnObjectMethodIsRefused() throws Exception {
+        String in = dexOf("obj", """
+                .class public Lp/H;
+                .super Ljava/lang/Object;
+                .method public m()I
+                    .registers 2
+                    const/16 v0, 0x2a
+                    return v0
+                .end method
+                .method public n()V
+                    .registers 1
+                    return-void
+                .end method
+                """);
+        // the framework would call it as hashCode; Object's notify is final, so ART would refuse the class
+        assertHas(refusedOn(in, rename("method", "p.H", "m", "hashCode")), "java.lang.Object->hashCode()I");
+        assertHas(refusedOn(in, rename("method", "p.H", "n", "notify")), "java.lang.Object->notify()V");
+    }
+
+    @Test
+    void aRenameMayNotMoveAReferenceToAnotherMember() throws Exception {
+        String parent = """
+                .class public Lp/A;
+                .super Ljava/lang/Object;
+                .field public %s:I
+                .method public static s()I
+                    .registers 1
+                    const/4 v0, 0x1
+                    return v0
+                .end method
+                """;
+        String child = """
+                .class public Lp/B;
+                .super Lp/A;
+                .field public %s:I
+                .method public static t()I
+                    .registers 1
+                    const/4 v0, 0x2
+                    return v0
+                .end method
+                .method public static use(Lp/B;)I
+                    .registers 2
+                    iget v0, p0, Lp/B;->%s:I
+                    invoke-static {}, Lp/B;->s()I
+                    return v0
+                .end method
+                """;
+        // B.f to g: B's own field takes over Lp/B;->g:I, which read A.g
+        String capture = dexOf("capture", parent.formatted("g"), child.formatted("f", "g"));
+        assertHas(refusedOn(capture, rename("field", "p.B", "f", "g")),
+                "Lp/B;->g:I reach p.B->f:I (renamed g) instead of p.A->g:I");
+        // A.f to g: Lp/B;->f:I follows the rename to Lp/B;->g:I, which B's own g answers
+        String shadow = dexOf("shadow", parent.formatted("f"), child.formatted("g", "f"));
+        assertHas(refusedOn(shadow, rename("field", "p.A", "f", "g")),
+                "Lp/B;->f:I reach p.B->g:I instead of p.A->f:I (renamed g)");
+        // static B.t to s: invoke-static Lp/B;->s()I called A.s
+        assertHas(refusedOn(capture, rename("method", "p.B", "t", "s")),
+                "Lp/B;->s()I reach p.B->t()I (renamed s) instead of p.A->s()I");
+    }
+
+    @Test
+    void aRenameNoReferenceNoticesIsAllowed() throws Exception {
+        // A's private g is reached only through A; B.f may take the name
+        String in = dexOf("quiet", """
+                .class public Lp/A;
+                .super Ljava/lang/Object;
+                .field private g:I
+                .method public get()I
+                    .registers 2
+                    iget v0, p0, Lp/A;->g:I
+                    return v0
+                .end method
+                """, """
+                .class public Lp/B;
+                .super Lp/A;
+                .field public f:I
+                .method public static use(Lp/B;)I
+                    .registers 2
+                    iget v0, p0, Lp/B;->f:I
+                    return v0
+                .end method
+                """);
+        patchFile(in, "out.dex", false, rename("field", "p.B", "f", "g"));
+        assertHas(smali("p.B"), "Lp/B;->g:I");
+        assertValid();
+        // a name freed in the same pass: A.g becomes h, so B.f may become g
+        patchFile(in, "out.dex", false, rename("field", "p.A", "g", "h"), rename("field", "p.B", "f", "g"));
+        assertHas(smali("p.A"), "Lp/A;->h:I");
+        assertHas(smali("p.B"), "Lp/B;->g:I");
+        assertValid();
+    }
+
     @Test
     void aFrameworkParentIsReported() throws Exception {
         String cls = """

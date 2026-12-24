@@ -1,5 +1,6 @@
 package io.github.flyphantomfly.dexfilecli;
 
+import com.v7878.dex.DexIO;
 import com.v7878.dex.ReferenceType;
 import com.v7878.dex.immutable.Annotation;
 import com.v7878.dex.immutable.ClassDef;
@@ -66,7 +67,8 @@ final class OpRewriter extends DexRewriter {
     /** The dotted names of the classes the input defines. */
     private final Set<String> inputClasses = new HashSet<>();
 
-    OpRewriter(List<Map<String, Object>> ops, List<ClassDef> classes) {
+    /** *inputs* are the dexes *classes* come from: the renames must leave each of their references on its member. */
+    OpRewriter(List<Map<String, Object>> ops, List<ClassDef> classes, List<DexIO.DexReaderCache> inputs) {
 
         for (ClassDef cls : classes) {
             inputClasses.add(cls.getType().getName());
@@ -102,7 +104,7 @@ final class OpRewriter extends DexRewriter {
                 }
             }
         }
-        plan.check();
+        plan.check(inputs);
         for (Map<String, Object> op : opsOf("add-class")) {
             added.put(op, parse("add-class", () -> SmaliIO.parseClass(String.valueOf(op.get("smali")))));
         }
