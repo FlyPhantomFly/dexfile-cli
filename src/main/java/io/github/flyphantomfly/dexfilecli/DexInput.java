@@ -405,7 +405,7 @@ final class DexInput {
         if (isApk(path)) {
             throw new UsageException("'" + path + "' is a zip (APK or JAR) and " + command
                     + " works on a single dex: run extract on it first, then " + command
-                    + " on a dex that writes");
+                    + " on a dex it writes");
         }
         return readFile(path);
     }
