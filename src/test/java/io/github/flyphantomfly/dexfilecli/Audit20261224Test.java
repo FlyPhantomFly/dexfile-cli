@@ -7,6 +7,7 @@ import com.v7878.dex.WriteOptions;
 import com.v7878.dex.builder.ClassBuilder;
 import com.v7878.dex.immutable.ClassDef;
 import com.v7878.dex.immutable.Dex;
+import com.v7878.dex.immutable.MethodId;
 import com.v7878.dex.immutable.ProtoId;
 import com.v7878.dex.immutable.TypeId;
 import org.junit.jupiter.api.Test;
@@ -43,6 +44,56 @@ class Audit20261224Test {
                 .withMethodBody("m", ProtoId.of(TypeId.V),
                         AccessFlag.PUBLIC.value() | AccessFlag.STATIC.value(), 1,
                         code -> code.return_void()));
+        return DexIO.write(WriteOptions.defaultOptions().withDexVersion(DexVersion.DEX035), Dex.of(c));
+    }
+
+    /** Two classes, one calling a method on the other: a plain instruction reference. */
+    static byte[] twoClassDexWhereOneCallsTheOther() {
+        TypeId target = TypeId.of("Lx/Target;");
+        ClassDef targetClass = ClassBuilder.build(target, cb -> cb
+                .withFlags(AccessFlag.PUBLIC)
+                .withSuperclass(TypeId.OBJECT)
+                .withMethodBody("hit", ProtoId.of(TypeId.V),
+                        AccessFlag.PUBLIC.value() | AccessFlag.STATIC.value(), 1,
+                        code -> code.return_void()));
+        ClassDef caller = ClassBuilder.build(TypeId.of("Lx/Caller;"), cb -> cb
+                .withFlags(AccessFlag.PUBLIC)
+                .withSuperclass(TypeId.OBJECT)
+                .withMethodBody("call", ProtoId.of(TypeId.V),
+                        AccessFlag.PUBLIC.value() | AccessFlag.STATIC.value(), 1,
+                        code -> code
+                                .invoke(com.v7878.dex.builder.CodeBuilder.InvokeKind.STATIC,
+                                        MethodId.of(target, "hit", ProtoId.of(TypeId.V)))
+                                .return_void()));
+        return DexIO.write(WriteOptions.defaultOptions().withDexVersion(DexVersion.DEX035),
+                Dex.of(targetClass, caller));
+    }
+
+    /**
+     * One method whose only mention of NoSuchFieldError is a catch handler.
+     *
+     * <p>No instruction names the type, so walking instructions alone found nothing.
+     */
+    static byte[] dexWithACatch() {
+        TypeId caught = TypeId.of("Ljava/lang/NoSuchFieldError;");
+        ClassDef c = ClassBuilder.build(TypeId.of("Lc/Guarded;"), cb -> cb
+                .withFlags(AccessFlag.PUBLIC)
+                .withSuperclass(TypeId.OBJECT)
+                .withMethodBody("m", ProtoId.of(TypeId.V),
+                        AccessFlag.PUBLIC.value() | AccessFlag.STATIC.value(), 1, code -> {
+                            Object start = com.v7878.dex.builder.CodeBuilder.new_label();
+                            Object end = com.v7878.dex.builder.CodeBuilder.new_label();
+                            Object handler = com.v7878.dex.builder.CodeBuilder.new_label();
+                            code.try_catch(start, end, caught, handler)
+                                    .label(start)
+                                    // a nop cannot throw, so the writer prunes a
+                                    // range that holds only one: new-instance can
+                                    .new_instance(0, TypeId.of("Ljava/lang/Object;"))
+                                    .label(end)
+                                    .return_void()
+                                    .label(handler)
+                                    .return_void();
+                        }));
         return DexIO.write(WriteOptions.defaultOptions().withDexVersion(DexVersion.DEX035), Dex.of(c));
     }
 
@@ -154,6 +205,31 @@ class Audit20261224Test {
     }
 
     @Test
+    void anEntryNameTooLongForTheFilesystemIsSkippedNotFatal(@TempDir Path dir) throws Exception {
+        // a 300-character asset name: the write fails, not the folder creation,
+        // and it used to abort before classes.dex was reached
+        String longName = "assets/" + "a".repeat(300) + ".dex";
+        Path apk = dir.resolve("long.apk");
+        try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(apk))) {
+            for (Object[] e : new Object[][]{
+                    {longName, oneClassDex("Ll/Long;")},
+                    {"classes.dex", oneClassDex("Ll/One;")}}) {
+                zos.putNextEntry(new ZipEntry((String) e[0]));
+                zos.write((byte[]) e[1]);
+                zos.closeEntry();
+            }
+        }
+
+        Map<String, Object> out = ExtractCommand.extract(apk.toString(),
+                dir.resolve("o").toString(), null, null, null);
+
+        assertEquals(1, out.get("dex_count"), "classes.dex must still be extracted: " + out);
+        assertTrue(Files.isRegularFile(dir.resolve("o").resolve("classes.dex")));
+        assertTrue(String.valueOf(out.get("skipped")).contains("cannot_write"),
+                "the long name must be reported: " + out.get("skipped"));
+    }
+
+    @Test
     void anUnwritableOutputFolderIsStillAHardError(@TempDir Path dir) throws Exception {
         Path apk = zipOf(dir, "a.apk", Map.of("classes.dex", oneClassDex("Lx/One;")));
         // a file where the output folder should go: the folder cannot be created,
@@ -245,15 +321,22 @@ class Audit20261224Test {
 
     // ── Medium 5: one unreadable string table ───────────────────────────
 
-    /** Break string_ids_off so the table only fails when something reads it. */
-    static byte[] withBrokenStringIds(byte[] dex) {
+    /**
+     * Point one string_ids entry at nothing.
+     *
+     * <p>The header stays valid, so the dex opens: only reading that item
+     * fails, which is the whole point — a header the reader validates up front
+     * would be refused at open time and never reach the lazy path.
+     */
+    static byte[] withABadStringIdsItem(byte[] dex) {
         byte[] out = dex.clone();
-        // header_item.string_ids_off sits at 0x3c
-        int at = 0x3c;
-        out[at] = (byte) 0xF0;
-        out[at + 1] = (byte) 0xFF;
-        out[at + 2] = (byte) 0xFF;
-        out[at + 3] = 0x0F;
+        int stringIdsOff = (out[0x3c] & 0xFF) | ((out[0x3d] & 0xFF) << 8)
+                | ((out[0x3e] & 0xFF) << 16) | ((out[0x3f] & 0xFF) << 24);
+        int item = stringIdsOff + 3 * 4; // string_ids[3], as the audit's fixture had it
+        out[item] = (byte) 0xF0;
+        out[item + 1] = (byte) 0xFF;
+        out[item + 2] = (byte) 0xFF;
+        out[item + 3] = 0x7F;
         return out;
     }
 
@@ -265,7 +348,7 @@ class Audit20261224Test {
             zos.write(oneClassDex("Lok/One;"));
             zos.closeEntry();
             zos.putNextEntry(new ZipEntry("classes2.dex"));
-            zos.write(withBrokenStringIds(oneClassDex("Lbad/Two;")));
+            zos.write(withABadStringIdsItem(oneClassDex("Lbad/Two;")));
             zos.closeEntry();
         }
 
@@ -281,5 +364,239 @@ class Audit20261224Test {
 
         // and walking the strings of what came back must not throw
         assertDoesNotThrow(() -> units.get(0).rr().cache().getStrings().size());
+    }
+
+    // ── Low 7: a zip is not a single dex ─────────────────────────────────
+
+    @Test
+    void infoRefusesAnApkAndNamesExtract(@TempDir Path dir) throws Exception {
+        // stored (uncompressed) entries put dex bytes in the file verbatim, so
+        // the magic scan used to find the first one and answer as if that dex
+        // were the whole file
+        Path apk = dir.resolve("stored.apk");
+        try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(apk))) {
+            for (Object[] e : new Object[][]{
+                    {"classes.dex", oneClassDex("Ls/One;")},
+                    {"classes2.dex", oneClassDex("Ls/Two;")}}) {
+                byte[] bytes = (byte[]) e[1];
+                ZipEntry entry = new ZipEntry((String) e[0]);
+                entry.setMethod(ZipEntry.STORED);
+                entry.setSize(bytes.length);
+                entry.setCompressedSize(bytes.length);
+                java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+                crc.update(bytes);
+                entry.setCrc(crc.getValue());
+                zos.putNextEntry(entry);
+                zos.write(bytes);
+                zos.closeEntry();
+            }
+        }
+        Commands.UsageException e = assertThrows(Commands.UsageException.class,
+                () -> InfoCommand.info(apk.toString(), null, false, 100, null, false));
+        assertTrue(e.getMessage().contains("extract"), e.getMessage());
+    }
+
+    @Test
+    void infoStillReadsAPlainDex(@TempDir Path dir) throws Exception {
+        Path dex = dir.resolve("one.dex");
+        Files.write(dex, oneClassDex("Lp/One;"));
+        assertDoesNotThrow(() -> InfoCommand.info(dex.toString(), null, false, 100, null, false));
+    }
+
+    // ── Low 8: an unpaired surrogate must survive the JSON ───────────────
+
+    @Test
+    void anUnpairedSurrogateIsEscapedNotReplaced() {
+        String high = "a\ud800b";
+        String low = "a\udc00b";
+        assertEquals("\"a\\ud800b\"", Json.encode(high));
+        assertEquals("\"a\\udc00b\"", Json.encode(low));
+        // two different strings must not print the same
+        assertFalse(Json.encode(high).equals(Json.encode(low)));
+    }
+
+    @Test
+    void aProperSurrogatePairIsStillWrittenAsItself() {
+        String emoji = "a\ud83d\ude00b"; // U+1F600
+        assertEquals("\"" + emoji + "\"", Json.encode(emoji));
+    }
+
+    // ── Low 12: patch must follow a symlink, not replace it ──────────────
+
+    @Test
+    void patchInPlaceFollowsASymlink(@TempDir Path dir) throws Exception {
+        Path real = dir.resolve("real.dex");
+        Files.write(real, oneClassDex("Lsym/One;"));
+        Path link = dir.resolve("link.dex");
+        try {
+            Files.createSymbolicLink(link, real);
+        } catch (UnsupportedOperationException | java.io.IOException e) {
+            org.junit.jupiter.api.Assumptions.abort("this filesystem has no symlinks");
+            return;
+        }
+        byte[] before = Files.readAllBytes(real);
+
+        String ops = "[{\"op\":\"rename\",\"target\":\"class\",\"class\":\"sym.One\","
+                + "\"new_name\":\"sym.Renamed\"}]";
+        Path opsFile = dir.resolve("ops.json");
+        Files.writeString(opsFile, ops);
+        PatchCommand.patch(link.toString(), opsFile.toString(), null, null, null, false, false);
+
+        assertTrue(Files.isSymbolicLink(link), "the link must still be a link");
+        assertFalse(java.util.Arrays.equals(before, Files.readAllBytes(real)),
+                "the file the link names must be the one that was patched");
+    }
+
+    // ── Low 13: a comment above a .method block ──────────────────────────
+
+    @Test
+    void aCommentAboveAMethodHeaderDoesNotMakeItAFragment() {
+        String block = "# written by hand\n"
+                + "# second comment line\n"
+                + ".method public static m()V\n"
+                + "    .registers 1\n"
+                + "    return-void\n"
+                + ".end method";
+        String stripped = OpRewriter.dropLeadingComments(block.strip());
+        assertTrue(stripped.startsWith(".method "),
+                "the block must be recognised as a full method: " + stripped);
+    }
+
+    @Test
+    void aBareFragmentIsStillABareFragment() {
+        String fragment = "    .registers 1\n    return-void";
+        assertEquals(fragment.stripLeading(),
+                OpRewriter.dropLeadingComments(fragment.strip()).stripLeading());
+        assertFalse(OpRewriter.dropLeadingComments(fragment.strip()).startsWith(".method"));
+    }
+
+    @Test
+    void commentsOnlyIsEmpty() {
+        assertEquals("", OpRewriter.dropLeadingComments("# nothing but a comment"));
+    }
+
+    // ── Low 14: the slash spelling of a class name ───────────────────────
+
+    @Test
+    void aSlashSpelledClassNameNamesTheSameClass() {
+        assertEquals("t.If", DexOutput.dottedName("t/If"));
+        assertEquals("t.If", DexOutput.dottedName("Lt/If;"));
+        assertEquals("t.If", DexOutput.dottedName("t.If"));
+        // a descriptor keeps its slashes: it is not a bare name
+        assertEquals("[Lt/If;", DexOutput.dottedName("[Lt/If;"));
+    }
+
+    @Test
+    void xrefsFindsAClassNamedWithSlashes(@TempDir Path dir) throws Exception {
+        Path dex = dir.resolve("x.dex");
+        Files.write(dex, twoClassDexWhereOneCallsTheOther());
+        Map<String, Object> slash = XrefsCommand.xrefs(dex.toString(),
+                XrefsCommand.query("x/Target", null, null, null, null), 100, null, null);
+        Map<String, Object> dotted = XrefsCommand.xrefs(dex.toString(),
+                XrefsCommand.query("x.Target", null, null, null, null), 100, null, null);
+        assertEquals(dotted.get("total"), slash.get("total"), "both spellings name one class");
+        assertTrue(((Number) slash.get("total")).intValue() > 0, "the call must be found: " + slash);
+    }
+
+    // ── Low 11: catch handlers are references too ────────────────────────
+
+    @Test
+    void xrefsListsACatchHandlersExceptionType(@TempDir Path dir) throws Exception {
+        Path dex = dir.resolve("c.dex");
+        Files.write(dex, dexWithACatch());
+        Map<String, Object> out = XrefsCommand.xrefs(dex.toString(),
+                XrefsCommand.query("java.lang.NoSuchFieldError", null, null, null, null),
+                100, null, null);
+        assertTrue(((Number) out.get("total")).intValue() > 0,
+                "a class caught but never named by an instruction gave 0: " + out);
+        @SuppressWarnings("unchecked")
+        List<Object> refs = (List<Object>) out.get("refs");
+        assertTrue(refs.toString().contains(".catch"), refs.toString());
+    }
+
+    // ── Low 15: a missing file must say so ───────────────────────────────
+
+    @Test
+    void aMissingFileSaysNoSuchFile(@TempDir Path dir) {
+        Commands.UsageException e = assertThrows(Commands.UsageException.class,
+                () -> DexInput.readFile(dir.resolve("nofile.dex").toString()));
+        // before: "cannot read 'nofile.dex': nofile.dex"
+        assertTrue(e.getMessage().contains("no such file"), e.getMessage());
+    }
+
+    @Test
+    void aFolderGivenAsAFileSaysSomethingUseful(@TempDir Path dir) {
+        Commands.UsageException e = assertThrows(Commands.UsageException.class,
+                () -> DexInput.readFile(dir.toString()));
+        assertFalse(e.getMessage().endsWith(": " + dir),
+                "the message must say what went wrong, not repeat the path: " + e.getMessage());
+    }
+
+    // ── Low 6: a container's parts must not all answer to the entry name ──
+
+    @Test
+    void addClassNamingAnEntryLandsInOnePartOfAContainerOnly(@TempDir Path dir) throws Exception {
+        // classes.dex is a two-part 041 container: both parts carry the entry's
+        // name, so "dex": "classes.dex" used to match both (matched: 2) and the
+        // class was written twice — validate then reported duplicate_class
+        byte[] container = ApkReadsTest.container(ApkReadsTest.API, ApkReadsTest.USER);
+        Path apk = zipOf(dir, "c2.apk", Map.of("classes.dex", container));
+
+        Path ops = dir.resolve("ac.json");
+        Files.writeString(ops, """
+                [{"op":"add-class","dex":"classes.dex","smali":".class public Lp/Added;\\n\
+                .super Ljava/lang/Object;\\n.method public static m()V\\n.registers 1\\n\
+                return-void\\n.end method\\n"}]
+                """.replace("\n", "").replace("\\n", "\n"));
+
+        Map<String, Object> out = PatchCommand.patch(apk.toString(), ops.toString(),
+                dir.resolve("o").toString(), null, null, false, false);
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> opResults = (List<Map<String, Object>>) out.get("ops");
+        assertEquals(1, ((Number) opResults.get(0).get("matched")).intValue(),
+                "the class belongs in one part, not every part: " + opResults);
+    }
+
+    // ── Low 9: code added naming a class the same ops file renames ────────
+
+    @Test
+    void addedSmaliNamingARenamedClassIsReported(@TempDir Path dir) throws Exception {
+        Path dex = dir.resolve("r.dex");
+        Files.write(dex, oneClassDex("Lt/Gone;"));
+
+        // rename t.Gone away, and add a class whose body still calls it
+        Path ops = dir.resolve("ops.json");
+        Files.writeString(ops,
+                "[{\"op\":\"rename\",\"target\":\"class\",\"class\":\"t.Gone\","
+                + "\"new_name\":\"t.Renamed\"},"
+                + "{\"op\":\"add-class\",\"smali\":\".class public Lt/New;\\n"
+                + ".super Ljava/lang/Object;\\n"
+                + ".method public static call()V\\n"
+                + "    .registers 1\\n"
+                + "    invoke-static {}, Lt/Gone;->m()V\\n"
+                + "    return-void\\n"
+                + ".end method\\n\"}]");
+
+        Map<String, Object> out = PatchCommand.patch(dex.toString(), ops.toString(),
+                dir.resolve("out.dex").toString(), null, null, false, false);
+
+        // before: exit 0, no note, and the added code called a class that is gone
+        Object stale = out.get("references_to_renamed_classes");
+        assertNotNull(stale, "the dangling reference must be reported: " + out);
+        assertTrue(stale.toString().contains("t.Gone"), stale.toString());
+        assertTrue(stale.toString().contains("t.Renamed"), stale.toString());
+    }
+
+    @Test
+    void aRenameWithNoAddedCodeReportsNothing(@TempDir Path dir) throws Exception {
+        Path dex = dir.resolve("r2.dex");
+        Files.write(dex, oneClassDex("Lt/Gone;"));
+        Path ops = dir.resolve("ops2.json");
+        Files.writeString(ops, "[{\"op\":\"rename\",\"target\":\"class\","
+                + "\"class\":\"t.Gone\",\"new_name\":\"t.Renamed\"}]");
+        Map<String, Object> out = PatchCommand.patch(dex.toString(), ops.toString(),
+                dir.resolve("out2.dex").toString(), null, null, false, false);
+        assertFalse(out.containsKey("references_to_renamed_classes"), out.toString());
     }
 }

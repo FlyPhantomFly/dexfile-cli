@@ -48,7 +48,7 @@ final class MergeCommand {
         Set<String> versions = new java.util.TreeSet<>();
         List<OdexScan> scans = new ArrayList<>();
         for (String input : inputs) {
-            byte[] data = readFile(input);
+            byte[] data = readSingleDexFile(input, "merge");
             ReadResult rr = readAny(data, apiOverride, era, true);
             requireSingleDex(rr, "merge");
             versions.add(rr.version().name());

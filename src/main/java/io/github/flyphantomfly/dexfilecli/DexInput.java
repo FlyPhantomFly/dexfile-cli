@@ -336,10 +336,21 @@ final class DexInput {
         if (cache == null) {
             return;
         }
-        cache.getStrings();
-        cache.getTypes();
-        cache.getFields();
-        cache.getMethods();
+        // The accessors hand back lazily-filled views: the bad offset only
+        // throws as the items are read, so each table must be walked here, not
+        // merely asked for. (`size()` comes from the header and reads nothing.)
+        for (Object ignored : cache.getStrings()) {
+            // read it
+        }
+        for (Object ignored : cache.getTypes()) {
+            // read it
+        }
+        for (Object ignored : cache.getFields()) {
+            // read it
+        }
+        for (Object ignored : cache.getMethods()) {
+            // read it
+        }
     }
 
     static Dex cacheToDex(DexIO.DexReaderCache cache) {
@@ -357,11 +368,53 @@ final class DexInput {
         }
     }
 
+    /**
+     * Say what went wrong, not just where.
+     *
+     * <p>{@code NoSuchFileException.getMessage()} is the bare path, so a missing
+     * input read "cannot read 'nofile.dex': nofile.dex" — the same shape as a
+     * real read error, and no help at all.
+     */
+    static String ioReason(IOException e) {
+        if (e instanceof java.nio.file.NoSuchFileException) {
+            return "no such file";
+        }
+        if (e instanceof java.nio.file.AccessDeniedException) {
+            return "permission denied";
+        }
+        if (e instanceof java.nio.file.FileSystemException fse
+                && (fse.getReason() == null || fse.getReason().isBlank())) {
+            return e.getClass().getSimpleName();
+        }
+        String message = e.getMessage();
+        return message == null || message.isBlank() ? e.getClass().getSimpleName() : message;
+    }
+
+    /**
+     * Read a file for a command that works on one dex, refusing a zip.
+     *
+     * <p>{@code info}, {@code convert}, {@code split} and {@code merge} take a
+     * dex, not an APK — the README says which commands take an APK, and these
+     * are not among them. A compressed APK failed {@code not_a_dex} anyway, but
+     * one whose dexes are <em>stored</em> carries their bytes verbatim, so the
+     * magic scan found the first dex and the answer was given as if that dex
+     * were the whole file: three classes of four, exit 0, the only hint a
+     * {@code detected: wrapped@8c}. Refuse it and name the way through.
+     */
+    static byte[] readSingleDexFile(String path, String command) {
+        if (isApk(path)) {
+            throw new UsageException("'" + path + "' is a zip (APK or JAR) and " + command
+                    + " works on a single dex: run extract on it first, then " + command
+                    + " on a dex that writes");
+        }
+        return readFile(path);
+    }
+
     static byte[] readFile(String path) {
         try {
             return Files.readAllBytes(Path.of(path));
         } catch (IOException e) {
-            throw new UsageException("cannot read '" + path + "': " + e.getMessage());
+            throw new UsageException("cannot read '" + path + "': " + ioReason(e));
         }
     }
 
@@ -408,7 +461,7 @@ final class DexInput {
             byte[] magic = in.readNBytes(4);
             return magic.length == 4 && magic[0] == 'P' && magic[1] == 'K' && magic[2] == 3 && magic[3] == 4;
         } catch (IOException e) {
-            throw new UsageException("cannot read '" + input + "': " + e.getMessage());
+            throw new UsageException("cannot read '" + input + "': " + DexInput.ioReason(e));
         }
     }
 
@@ -493,7 +546,7 @@ final class DexInput {
                 }
             }
         } catch (IOException e) {
-            throw new UsageException("cannot read zip '" + input + "': " + e.getMessage());
+            throw new UsageException("cannot read zip '" + input + "': " + DexInput.ioReason(e));
         }
     }
 

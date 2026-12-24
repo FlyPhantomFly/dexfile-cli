@@ -100,7 +100,9 @@ final class PatchCommand {
         List<Dex> patched = new ArrayList<>();
         List<Boolean> changed = new ArrayList<>();
         for (int i = 0; i < units.size(); i++) {
-            patched.add(rewriter.rewriteUnit(units.get(i), sources.get(i), i == 0));
+            String ownFile = apk ? units.get(i).entry() : "";
+            boolean firstOfEntry = files.get(ownFile).get(0) == i;
+            patched.add(rewriter.rewriteUnit(units.get(i), sources.get(i), i == 0, firstOfEntry));
             changed.add(rewriter.changed);
         }
         // an APK is never written: its changed dexes go into a directory for dex_swap
@@ -200,6 +202,10 @@ final class PatchCommand {
                     "message", "the patched dex refers to members its own classes no longer have — "
                             + "check the ops before using it"));
         }
+        Map<String, Object> stale = referencesToRenamedClasses(rewriter, after);
+        if (stale != null) {
+            out.put("references_to_renamed_classes", stale);
+        }
         Map<String, Object> gone = deletedButReferenced(rewriter, after);
         if (gone != null) {
             out.put("references_to_deleted_classes", gone);
@@ -215,6 +221,49 @@ final class PatchCommand {
      * the member references into them, or null when there are none. A deletion
      * may be meant (dead code), so this is a report, not a refusal.
      */
+    /**
+     * References left pointing at a class this pass renamed away, or null when there are none.
+     *
+     * <p>The pass rewrites every reference the input held, so one that still
+     * names an old name came from smali text inserted verbatim — an add-class,
+     * add-method or replace-method-body body naming a class the same ops file
+     * renames. That code calls a class the output does not define.
+     */
+    private static Map<String, Object> referencesToRenamedClasses(OpRewriter rewriter,
+                                                                  List<DexIO.DexReaderCache> after) {
+        if (rewriter.renamedAway.isEmpty()) {
+            return null;
+        }
+        Set<String> defined = new HashSet<>();
+        after.forEach(dex -> dex.getClassHeaders()
+                .forEach(cls -> defined.add(cls.getType().getName())));
+        Set<String> stale = new TreeSet<>();
+        for (DexIO.DexReaderCache dex : after) {
+            for (TypeId type : dex.getTypes()) {
+                TypeId base = type.isArray() ? type.baseType() : type;
+                String name = base.getName();
+                // an old name a later op put back is not stale
+                if (rewriter.renamedAway.containsKey(name) && !defined.contains(name)) {
+                    stale.add(name);
+                }
+            }
+        }
+        if (stale.isEmpty()) {
+            return null;
+        }
+        List<Object> pairs = new ArrayList<>();
+        for (String old : stale) {
+            pairs.add(Json.obj("referenced", old, "renamed_to", rewriter.renamedAway.get(old)));
+        }
+        return Json.obj(
+                "severity", "warning",
+                "classes", pairs,
+                "message", "smali text this patch added still names a class the same ops file "
+                        + "renamed, and the output does not define that name — the inserted code "
+                        + "is not rewritten by the rename, so it fails at run time unless it is "
+                        + "never reached; write the new name in the smali");
+    }
+
     private static Map<String, Object> deletedButReferenced(OpRewriter rewriter, List<DexIO.DexReaderCache> after) {
         Set<TypeId> deleted = new HashSet<>(rewriter.deleted);
         // an added class or a class renamed onto the name takes its place

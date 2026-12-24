@@ -20,7 +20,7 @@ final class SplitCommand {
 
     static Map<String, Object> split(String input, String outDir, Integer apiOverride, String era,
                                      boolean allowAmbiguous) {
-        byte[] data = readFile(input);
+        byte[] data = readSingleDexFile(input, "split");
         ReadResult rr = readAny(data, apiOverride, era, true);
         requireSingleDex(rr, "split");
         String dir = outDir != null ? outDir : defaultOut(input, "_split");

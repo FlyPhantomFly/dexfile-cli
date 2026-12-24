@@ -21,7 +21,7 @@ final class InfoCommand {
 
     static Map<String, Object> info(String file, Integer apiOverride, boolean listClasses, int limit,
                                     String era, boolean scan) {
-        byte[] data = readFile(file);
+        byte[] data = readSingleDexFile(file, "info");
         DexVersion atZero = versionAt(data, 0);
         if (atZero != null && atZero.isDexContainer()) {
             requirePin(atZero, apiOverride, era);

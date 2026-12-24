@@ -175,6 +175,19 @@ final class DexOutput {
      */
     static ReadResult writeVerifiedDex(String path, byte[] out, String command) {
         Path dest = Path.of(path);
+        // A symlink names the file it points at. Moving the staging file onto
+        // the link replaced the link with a regular file and left the real file
+        // unpatched, so `patch` without --out on a linked dex reported ok and
+        // changed nothing that mattered. Resolve the link first and patch what
+        // it names, which is what every other tool writing in place does.
+        if (Files.isSymbolicLink(dest)) {
+            try {
+                dest = dest.toRealPath();
+            } catch (IOException e) {
+                throw new UsageException("cannot follow the symlink '" + path + "': "
+                        + DexInput.ioReason(e));
+            }
+        }
         Path staging = dest.resolveSibling(dest.getFileName() + ".dexfile-staging");
         writeFile(staging.toString(), out);
         byte[] written;
@@ -238,8 +251,17 @@ final class DexOutput {
 
     /** {@code Lcom/x/Foo;} as smali prints it, or {@code com.x.Foo}: both name the class. */
     static String dottedName(String name) {
-        return name.length() > 2 && name.startsWith("L") && name.endsWith(";")
-                ? name.substring(1, name.length() - 1).replace('/', '.') : name;
+        if (name.length() > 2 && name.startsWith("L") && name.endsWith(";")) {
+            return name.substring(1, name.length() - 1).replace('/', '.');
+        }
+        // A bare name written with slashes is the internal form smali and
+        // baksmali print, and people paste it: "xrefs --class t/If" used to
+        // match nothing and answer total 0, as if the class were absent. A
+        // descriptor keeps its slashes — "[Lt/If;" is not a bare name.
+        if (name.indexOf('/') >= 0 && name.indexOf('[') < 0 && name.indexOf(';') < 0) {
+            return name.replace('/', '.');
+        }
+        return name;
     }
 
     static String defaultOut(String input, String suffix) {

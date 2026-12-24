@@ -3,8 +3,10 @@ package io.github.flyphantomfly.dexfilecli;
 import com.v7878.dex.DexIO;
 import com.v7878.dex.immutable.CallSiteId;
 import com.v7878.dex.immutable.ClassDef;
+import com.v7878.dex.immutable.ExceptionHandler;
 import com.v7878.dex.immutable.MethodDef;
 import com.v7878.dex.immutable.MethodHandleId;
+import com.v7878.dex.immutable.TryBlock;
 import com.v7878.dex.immutable.bytecode.Instruction;
 import com.v7878.dex.immutable.bytecode.iface.DualReferenceInstruction;
 import com.v7878.dex.immutable.bytecode.iface.SingleReferenceInstruction;
@@ -22,7 +24,14 @@ final class CodeWalk {
     }
 
     interface Visitor {
-        /** *offset* is in 16-bit code units, as smali offsets are. */
+        /**
+         * *offset* is in 16-bit code units, as smali offsets are.
+         *
+         * <p>*ins* is null when the reference is a catch handler's exception
+         * type: that type is named in the method's try/catch table rather than
+         * by any instruction, and *offset* is then the address the handler
+         * guards.
+         */
         void reference(ClassDef cls, MethodDef method, int offset, Instruction ins, Object reference);
     }
 
@@ -57,6 +66,19 @@ final class CodeWalk {
                     }
                 }
                 offset += ins.getUnitCount();
+            }
+            // A caught exception type is named in the try/catch table, not in an
+            // instruction, so walking instructions alone missed every `.catch`:
+            // xrefs --class java.lang.NoSuchFieldError listed 10 rows where
+            // baksmali prints 248 .catch lines, and a class used only in a catch
+            // gave 0. The handler is reported at the address it guards.
+            for (TryBlock block : m.getImplementation().getTryBlocks()) {
+                for (ExceptionHandler handler : block.getHandlers()) {
+                    if (handler.getExceptionType() != null) {
+                        visitor.reference(cls, m, handler.getAddress(), null,
+                                handler.getExceptionType());
+                    }
+                }
             }
         }
     }

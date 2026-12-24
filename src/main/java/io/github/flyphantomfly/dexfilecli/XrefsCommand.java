@@ -110,7 +110,10 @@ final class XrefsCommand {
                     if (wanted.contains(ref) && n[0]++ < limit) {
                         rows.add(unit.label(Json.obj("class", c.getType().getName(),
                                 "method", CodeWalk.signature(m), "offset", offset,
-                                "op", ins.getName(), "target", show(ref))));
+                                // a null instruction is a catch handler: the type
+                                // is named in the try/catch table, not by an op
+                                "op", ins == null ? ".catch" : ins.getName(),
+                                "target", show(ref))));
                     }
                 });
                 if (q.string() != null) {

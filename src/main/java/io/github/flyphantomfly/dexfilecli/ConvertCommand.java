@@ -22,7 +22,7 @@ final class ConvertCommand {
 
     static Map<String, Object> convert(String input, String toVersion, String outPath, Integer apiOverride, String era,
                                        boolean allowAmbiguous) {
-        byte[] data = readFile(input);
+        byte[] data = readSingleDexFile(input, "convert");
         DexVersion target = parseVersion(toVersion);
         List<Object> converted = new ArrayList<>();
         DexVersion atZero = versionAt(data, 0);
