@@ -1,6 +1,9 @@
 package io.github.flyphantomfly.dexfilecli;
 
 import com.v7878.dex.DexIO;
+import com.v7878.dex.DexVersion;
+import com.v7878.dex.ReadOptions;
+import com.v7878.dex.WriteOptions;
 import com.v7878.dex.immutable.Dex;
 import com.v7878.dex.smali.SmaliIO;
 import org.junit.jupiter.api.Test;
@@ -11,6 +14,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -314,6 +318,126 @@ class PatchFeaturesTest {
             assertHas(smali("p.S"), ".registers 1", "invoke-virtual {p0}, Lp/S;->bar()V");
             assertValid();
         }
+    }
+
+    private static final String NAMED = """
+            .class public Lp/H;
+            .super Ljava/lang/Object;
+            .field public f:I
+            .method public m()V
+                .registers 1
+                return-void
+            .end method
+            .method public n(I)V
+                .registers 2
+                return-void
+            .end method
+            .method public static s()V
+                .registers 0
+                return-void
+            .end method
+            """;
+
+    private String dexAt(String name, DexVersion version, String... classes) throws Exception {
+        WriteOptions opts = WriteOptions.defaultOptions().withDexVersion(version).withTargetApi(version.getMinApi());
+        return Files.write(dir.resolve(name + ".dex"),
+                DexIO.write(opts, Dex.of(Stream.of(classes).map(SmaliIO::parseClass).toList()))).toString();
+    }
+
+    private static Map<String, Object> classRename(String cls, String to) {
+        return Json.obj("op", "rename", "target", "class", "class", cls, "new_name", to);
+    }
+
+    /** Each class of the output, and its fields and methods, by name. */
+    private List<String> namesOut() throws Exception {
+        Dex dex = DexIO.read(ReadOptions.defaultOptions().withTargetApi(35),
+                Files.readAllBytes(dir.resolve("out.dex")), 0, 0);
+        return dex.getClasses().stream().flatMap(c -> Stream.concat(Stream.of("class " + c.getType().getName()),
+                Stream.concat(c.getFields().stream().map(f -> "field " + f.getName()),
+                        c.getMethods().stream().map(m -> "method " + m.getName())))).toList();
+    }
+
+    @Test
+    void aNewNameTheDexFormatDoesNotAllowIsRefused() throws Exception {
+        String in = dexAt("names", DexVersion.DEX039, NAMED);
+        // ART will not open a dex with such a name ("Invalid method name: 'a;b'")
+        assertEquals("rename new_name \"a;b\" has ';', which no dex name may have",
+                refusedOn(in, rename("method", "p.H", "m", "a;b")));
+        assertHas(refusedOn(in, rename("method", "p.H", "m", "a/b")), "has '/'");
+        assertHas(refusedOn(in, rename("method", "p.H", "m", "a.b")), "has '.'");
+        assertEquals("rename new_name \"\" is empty", refusedOn(in, rename("method", "p.H", "m", "")));
+        assertHas(refusedOn(in, rename("method", "p.H", "m", "x\u0001")), "has U+0001");
+        // a lone surrogate reaches the op only as a JSON escape: UTF-8 cannot carry it
+        Path ops = Files.writeString(dir.resolve("ops.json"),
+                "[{\"op\":\"rename\",\"target\":\"method\",\"class\":\"p.H\",\"name\":\"m\",\"new_name\":\"a\\ud800b\"}]");
+        assertHas(assertThrows(Commands.UsageException.class, () -> PatchCommand.patch(in, ops.toString(),
+                dir.resolve("out.dex").toString(), null, null, false, false)).getMessage(), "has U+D800");
+        assertHas(refusedOn(in, rename("field", "p.H", "f", "a;b")), "has ';'");
+        assertHas(refusedOn(in, rename("field", "p.H", "f", "<>")), "has '<'");
+        // a class name is simple names joined by '.' or '/' (the library threw some of these, exit 1)
+        assertHas(refusedOn(in, classRename("p.H", "p.a;b")), "has ';'");
+        assertEquals("rename new_name \"p..Bar\" has an empty package or class name part",
+                refusedOn(in, classRename("p.H", "p..Bar")));
+        assertHas(refusedOn(in, classRename("p.H", "p.<init>")), "has '<'");
+        assertHas(refusedOn(in, classRename("p.H", "p.Bar[]")), "has '['");
+    }
+
+    @Test
+    void aMethodMayNotBeRenamedIntoAngleBrackets() throws Exception {
+        String in = dexAt("names", DexVersion.DEX039, NAMED);
+        String kept = "is in angle brackets, which are kept for constructors and class initializers";
+        // ART will not open the dex for <init> or <x>, and runs a method named <clinit> as the class initializer
+        assertEquals("rename new_name \"<init>\" " + kept, refusedOn(in, rename("method", "p.H", "n", "<init>")));
+        assertHas(refusedOn(in, rename("method", "p.H", "s", "<clinit>")), kept);
+        assertHas(refusedOn(in, rename("method", "p.H", "m", "<x>")), kept);
+        // the reason, not the Object check's, which named java.lang.Object-><init>()V
+        assertHas(refusedOn(in, rename("method", "p.H", "m", "<init>")), kept);
+    }
+
+    @Test
+    void aSpaceInANewNameNeedsDex040() throws Exception {
+        String old = dexAt("dex039", DexVersion.DEX039, NAMED);
+        assertEquals("rename new_name \"a b\" has a space, which a dex name may have only from version 040 on"
+                + " (the output is DEX039)", refusedOn(old, rename("method", "p.H", "m", "a b")));
+        assertHas(refusedOn(old, rename("field", "p.H", "f", "a\u00a0b")), "has U+00A0", "(the output is DEX039)");
+        assertHas(refusedOn(old, classRename("p.H", "p.Ba r")), "has a space");
+        String now = dexAt("dex040", DexVersion.DEX040, NAMED);
+        patchFile(now, "out.dex", false, rename("method", "p.H", "m", "a b"),
+                rename("field", "p.H", "f", "a\u00a0b"), classRename("p.H", "p.Ba r"));
+        List<String> names = namesOut();
+        assertTrue(names.containsAll(List.of("class p.Ba r", "field a\u00a0b", "method a b")), names.toString());
+        assertValid();
+    }
+
+    @Test
+    void aNewNameTheFormatAllowsIsKept() throws Exception {
+        String in = dexAt("names", DexVersion.DEX039, NAMED);
+        // most non-ASCII code points are name characters, also outside the BMP; a field may be named in angle brackets
+        String wide = "\u540d\ud835\udd1e-\u00e9$_1";
+        patchFile(in, "out.dex", false, rename("method", "p.H", "m", wide), rename("field", "p.H", "f", "<init>"));
+        List<String> names = namesOut();
+        assertTrue(names.containsAll(List.of("method " + wide, "field <init>")), names.toString());
+        assertValid();
+    }
+
+    @Test
+    void aClassMayTakeAPrimitivesName() throws Exception {
+        String in = dexAt("names", DexVersion.DEX039, NAMED);
+        // Lint; is a class like any other; TypeId.ofName("int") is the primitive, which the library refused (exit 1)
+        patchFile(in, "out.dex", false, classRename("p.H", "int"));
+        assertEquals("class int", namesOut().get(0));
+        assertValid();
+    }
+
+    @Test
+    void aClassNameInSlashFormMeetsTheTakenNameCheck() throws Exception {
+        String in = dexAt("two", DexVersion.DEX039, NAMED, ".class public Lp/Foo;\n.super Ljava/lang/Object;\n");
+        // p/Foo slipped past it and wrote p.Foo twice
+        assertEquals("rename would give two classes the name 'p.Foo': 'p.H' and 'p.Foo'",
+                refusedOn(in, classRename("p.H", "p/Foo")));
+        patchFile(in, "out.dex", false, classRename("p.H", "p/q/Bar"));
+        assertTrue(namesOut().contains("class p.q.Bar"), namesOut().toString());
+        assertValid();
     }
 
     @Test

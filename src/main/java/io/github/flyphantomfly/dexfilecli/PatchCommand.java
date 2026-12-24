@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -79,6 +80,10 @@ final class PatchCommand {
             sources.add(toModernIfNeeded(unit.rr().version(), unit.rr().dex()));
             classes.addAll(sources.get(sources.size() - 1).getClasses());
         }
+        // a new name goes into every dex that refers to the member, so each must be able to hold it
+        DexVersion oldest = units.stream().map(u -> writeVersion(u.rr().version()))
+                .min(Comparator.comparingInt(DexVersion::getMinApi)).orElseThrow();
+        ops.stream().filter(op -> "rename".equals(op.get("op"))).forEach(op -> checkNewName(op, oldest));
         OpRewriter rewriter = new OpRewriter(ops, classes, units.stream().map(u -> u.rr().cache()).toList());
         for (Map<String, Object> op : ops) {
             Object dex = op.get("dex");
@@ -267,12 +272,29 @@ final class PatchCommand {
                 : original.isMilestone() ? DexVersion.DEX035 : original;
     }
 
-    /** Class names in ops are matched dotted; a descriptor means the same class. */
+    /**
+     * Class names in ops are matched dotted; a descriptor means the same class.
+     * A new class name in slash form is made dotted too, so the check for a
+     * name that is already taken sees it.
+     */
     static void normalizeClassNames(Map<String, Object> op) {
         op.computeIfPresent("class", (k, v) -> dottedName(String.valueOf(v)));
         op.computeIfPresent("to_class", (k, v) -> dottedName(String.valueOf(v)));
         if ("class".equals(op.get("target"))) {
-            op.computeIfPresent("new_name", (k, v) -> dottedName(String.valueOf(v)));
+            op.computeIfPresent("new_name", (k, v) -> dottedName(String.valueOf(v)).replace('/', '.'));
+        }
+    }
+
+    /** A rename's new name must be one the dex format allows in *version*, the oldest the patch writes. */
+    static void checkNewName(Map<String, Object> op, DexVersion version) {
+        String name = String.valueOf(op.get("new_name"));
+        String problem = switch (String.valueOf(op.get("target"))) {
+            case "class" -> DexNames.forClass(name, version);
+            case "method" -> DexNames.forMethod(name, version);
+            default -> DexNames.forField(name, version);
+        };
+        if (problem != null) {
+            throw new UsageException("rename new_name " + show(name) + " " + problem);
         }
     }
 

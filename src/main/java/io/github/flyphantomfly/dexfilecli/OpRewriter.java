@@ -215,7 +215,15 @@ final class OpRewriter extends DexRewriter {
             return retargetClass(element).array(type.getArrayDepth());
         }
         String renamed = retargetClass(type.getName());
-        return renamed.equals(type.getName()) ? type : TypeId.ofName(renamed);
+        return renamed.equals(type.getName()) ? type : classType(renamed);
+    }
+
+    /**
+     * The type of a class named *name* by a rename: always a class, also when
+     * the name is a primitive's (TypeId.ofName reads "int" as I).
+     */
+    private static TypeId classType(String name) {
+        return TypeId.of("L" + name.replace('.', '/') + ";");
     }
 
     /** F-16: one match counts for the op that produced it, by index. */
@@ -326,7 +334,7 @@ final class OpRewriter extends DexRewriter {
         TypeId result = value;
         for (Map<String, Object> op : opsOf("rename")) {
             if ("class".equals(op.get("target")) && matches(op, "class", value.getName())) {
-                result = TypeId.ofName(String.valueOf(op.get("new_name")));
+                result = classType(String.valueOf(op.get("new_name")));
                 bump(op);
             }
         }
