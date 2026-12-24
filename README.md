@@ -37,7 +37,7 @@ sh gradlew shadowJar        # → build/libs/dexfile-cli.jar
 
 The wrapper downloads Gradle 9.8.1 on first run. The build selects a Java 17 toolchain itself (Gradle auto-detects an installed JDK 17), so the jar is reproducible with JDK 17 whichever JDK runs Gradle; at runtime any JRE 17+ is fine.
 
-**The jar is reproducible:** entry timestamps are fixed and entry order is stable (set explicitly in the build), so rebuilding a tagged release reproduces the released artifact's sha256 byte-for-byte (checked for v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.6.0, v0.6.1, v0.6.2, v0.6.3, v0.8.0, v0.8.1 and v0.8.2 on Linux; a Windows build differs in the zip "made by" platform byte). A release's own hash belongs in its release notes, written when the tag is cut: any source change after that point changes it.
+**The jar is reproducible:** entry timestamps are fixed and entry order is stable (set explicitly in the build), so rebuilding a tagged release reproduces the released artifact's sha256 byte-for-byte (checked for v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.6.0, v0.6.1, v0.6.2, v0.6.3, v0.8.0, v0.8.1, v0.8.2 and v0.8.3 on Linux; a Windows build differs in the zip "made by" platform byte). A release's own hash belongs in its release notes, written when the tag is cut: any source change after that point changes it.
 
 **Dependencies:** `DexFile` and `Smali` v1.8.0, `AndroidMisc` v1.0.1 and the ANTLR runtime 4.13.2, all from Maven Central. Smali's POM also asks for the full ANTLR tool; the build excludes it, because running the generated parser needs only the runtime and the tool makes the jar 16 MB larger.
 
