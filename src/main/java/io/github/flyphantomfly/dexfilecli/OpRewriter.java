@@ -219,8 +219,8 @@ final class OpRewriter extends DexRewriter {
     }
 
     /**
-     * The type of a class named *name* by a rename: always a class, also when
-     * the name is a primitive's (TypeId.ofName reads "int" as I).
+     * The type of a class named *name* by a rename or a to_class: always a
+     * class, also when the name is a primitive's (TypeId.ofName reads "int" as I).
      */
     private static TypeId classType(String name) {
         return TypeId.of("L" + name.replace('.', '/') + ";");
@@ -370,8 +370,7 @@ final class OpRewriter extends DexRewriter {
                     && matches(op, "name", value.getName())
                     && descriptorHit(op, value.getProto().getDescriptor())) {
                 // retarget-invoke's to_class resolves through class renames too
-                result = MethodId.of(retargetClass(
-                        TypeId.ofName(String.valueOf(op.get("to_class")))),
+                result = MethodId.of(retargetClass(classType(String.valueOf(op.get("to_class")))),
                         value.getName(), proto);
                 bump(op);
             }

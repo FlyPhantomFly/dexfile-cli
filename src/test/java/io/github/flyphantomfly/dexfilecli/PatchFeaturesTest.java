@@ -348,11 +348,14 @@ class PatchFeaturesTest {
         return Json.obj("op", "rename", "target", "class", "class", cls, "new_name", to);
     }
 
+    /** The output, read at an API that takes every version dexAt writes. */
+    private Dex out() throws Exception {
+        return DexIO.read(ReadOptions.defaultOptions().withTargetApi(35), Files.readAllBytes(dir.resolve("out.dex")), 0, 0);
+    }
+
     /** Each class of the output, and its fields and methods, by name. */
     private List<String> namesOut() throws Exception {
-        Dex dex = DexIO.read(ReadOptions.defaultOptions().withTargetApi(35),
-                Files.readAllBytes(dir.resolve("out.dex")), 0, 0);
-        return dex.getClasses().stream().flatMap(c -> Stream.concat(Stream.of("class " + c.getType().getName()),
+        return out().getClasses().stream().flatMap(c -> Stream.concat(Stream.of("class " + c.getType().getName()),
                 Stream.concat(c.getFields().stream().map(f -> "field " + f.getName()),
                         c.getMethods().stream().map(m -> "method " + m.getName())))).toList();
     }
@@ -378,6 +381,7 @@ class PatchFeaturesTest {
         assertHas(refusedOn(in, classRename("p.H", "p.a;b")), "has ';'");
         assertEquals("rename new_name \"p..Bar\" has an empty package or class name part",
                 refusedOn(in, classRename("p.H", "p..Bar")));
+        assertEquals("rename new_name \"\" is empty", refusedOn(in, classRename("p.H", "")));
         assertHas(refusedOn(in, classRename("p.H", "p.<init>")), "has '<'");
         assertHas(refusedOn(in, classRename("p.H", "p.Bar[]")), "has '['");
     }
@@ -438,6 +442,71 @@ class PatchFeaturesTest {
         patchFile(in, "out.dex", false, classRename("p.H", "p/q/Bar"));
         assertTrue(namesOut().contains("class p.q.Bar"), namesOut().toString());
         assertValid();
+    }
+
+    private static final String CALLER = """
+            .class public Lp/C;
+            .super Ljava/lang/Object;
+            .method public static run()V
+                .registers 0
+                invoke-static {}, Lp/H;->s()V
+                return-void
+            .end method
+            """;
+
+    private static Map<String, Object> retarget(String to) {
+        return Json.obj("op", "retarget-invoke", "class", "p.H", "name", "s", "to_class", to);
+    }
+
+    /** The output's class *cls* as smali. */
+    private String smaliOut(String cls) throws Exception {
+        return out().getClasses().stream().filter(c -> c.getType().getName().equals(cls))
+                .map(SmaliIO::printClass).findFirst().orElseThrow();
+    }
+
+    @Test
+    void aToClassTheDexFormatDoesNotAllowIsRefused() throws Exception {
+        String in = dexAt("calls", DexVersion.DEX039, NAMED, CALLER);
+        // the call's class goes into the dex, and ART will not open one naming Lp/<Z>; ("Invalid type descriptor")
+        assertEquals("retarget-invoke to_class \"p.<Z>\" has '<', which no dex name may have",
+                refusedOn(in, retarget("p.<Z>")));
+        assertHas(refusedOn(in, retarget("p.Z\u0001")), "has U+0001");
+        assertHas(refusedOn(in, retarget("p.Z z")), "has a space", "(the output is DEX039)");
+        // the library threw these (exit 1)
+        assertEquals("retarget-invoke to_class \"\" is empty", refusedOn(in, retarget("")));
+        assertHas(refusedOn(in, retarget("p..Z")), "has an empty package or class name part");
+        assertHas(refusedOn(in, retarget("p.a;b")), "has ';'");
+        // an array type was written as the call's class, and an array has no static methods (NoSuchMethodError)
+        assertHas(refusedOn(in, retarget("p.Z[]")), "has '['");
+    }
+
+    @Test
+    void aToClassMayTakeAPrimitivesName() throws Exception {
+        String in = dexAt("int", DexVersion.DEX039, NAMED, CALLER, """
+                .class public Lint;
+                .super Ljava/lang/Object;
+                .method public static s()V
+                    .registers 0
+                    return-void
+                .end method
+                """);
+        // TypeId.ofName("int") is the primitive, which the library refused as a call's class (exit 1)
+        Map<String, Object> out = patchFile(in, "out.dex", false, retarget("int"));
+        assertEquals(1, op(out, 0).get("matched"));
+        assertHas(smaliOut("p.C"), "invoke-static {}, Lint;->s()V");
+        assertValid();
+    }
+
+    @Test
+    void aToClassTheFormatAllowsIsKept() throws Exception {
+        // the slash and descriptor forms name the class as they do elsewhere, and from 040 on a space is a name character
+        String in = dexAt("dex040", DexVersion.DEX040, NAMED, CALLER);
+        for (String to : List.of("p/q/Z", "Lp/q/Z;")) {
+            patchFile(in, "out.dex", false, retarget(to));
+            assertHas(smaliOut("p.C"), "invoke-static {}, Lp/q/Z;->s()V");
+        }
+        patchFile(in, "out.dex", false, retarget("p.Z z"));
+        assertHas(smaliOut("p.C"), "invoke-static {}, Lp/`Z z`;->s()V"); // smali quotes a name with a space
     }
 
     @Test

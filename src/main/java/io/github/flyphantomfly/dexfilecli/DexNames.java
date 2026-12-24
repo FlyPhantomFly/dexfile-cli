@@ -4,8 +4,9 @@ import com.v7878.dex.DexVersion;
 
 /**
  * The names the dex format allows (its SimpleName and MemberName), as a
- * rename's new name. ART refuses to open a dex with a name outside them, and
- * runs a method renamed to {@code <clinit>} as the class initializer.
+ * rename's new name or retarget-invoke's to_class. ART refuses to open a dex
+ * with a name outside them, and runs a method renamed to {@code <clinit>} as
+ * the class initializer.
  */
 final class DexNames {
     private DexNames() {
@@ -26,6 +27,9 @@ final class DexNames {
 
     /** As forMethod, for a class: simple names joined by '.' or '/'. */
     static String forClass(String name, DexVersion version) {
+        if (name.isEmpty()) {
+            return "is empty";
+        }
         for (String part : name.split("[./]", -1)) {
             if (part.isEmpty()) {
                 return "has an empty package or class name part";

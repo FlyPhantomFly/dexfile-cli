@@ -80,10 +80,10 @@ final class PatchCommand {
             sources.add(toModernIfNeeded(unit.rr().version(), unit.rr().dex()));
             classes.addAll(sources.get(sources.size() - 1).getClasses());
         }
-        // a new name goes into every dex that refers to the member, so each must be able to hold it
+        // a new name or to_class goes into every dex that refers to the member, so each must be able to hold it
         DexVersion oldest = units.stream().map(u -> writeVersion(u.rr().version()))
                 .min(Comparator.comparingInt(DexVersion::getMinApi)).orElseThrow();
-        ops.stream().filter(op -> "rename".equals(op.get("op"))).forEach(op -> checkNewName(op, oldest));
+        ops.forEach(op -> checkNewName(op, oldest));
         OpRewriter rewriter = new OpRewriter(ops, classes, units.stream().map(u -> u.rr().cache()).toList());
         for (Map<String, Object> op : ops) {
             Object dex = op.get("dex");
@@ -285,16 +285,24 @@ final class PatchCommand {
         }
     }
 
-    /** A rename's new name must be one the dex format allows in *version*, the oldest the patch writes. */
+    /**
+     * A name an op writes must be one the dex format allows in *version*, the oldest the patch
+     * writes: a rename's new name, and the class retarget-invoke sends the calls to.
+     */
     static void checkNewName(Map<String, Object> op, DexVersion version) {
-        String name = String.valueOf(op.get("new_name"));
-        String problem = switch (String.valueOf(op.get("target"))) {
+        boolean retarget = "retarget-invoke".equals(op.get("op"));
+        if (!retarget && !"rename".equals(op.get("op"))) {
+            return;
+        }
+        String key = retarget ? "to_class" : "new_name";
+        String name = String.valueOf(op.get(key));
+        String problem = switch (retarget ? "class" : String.valueOf(op.get("target"))) {
             case "class" -> DexNames.forClass(name, version);
             case "method" -> DexNames.forMethod(name, version);
             default -> DexNames.forField(name, version);
         };
         if (problem != null) {
-            throw new UsageException("rename new_name " + show(name) + " " + problem);
+            throw new UsageException(op.get("op") + " " + key + " " + show(name) + " " + problem);
         }
     }
 
