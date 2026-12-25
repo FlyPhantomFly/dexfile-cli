@@ -141,6 +141,17 @@ Worth knowing:
 * **Parameter annotations on an abstract or interface method do not round-trip.** `disassemble` prints them as comments and `assemble` drops them, and standard smali carrying them is refused with `no viable alternative at input '.param'` — it is the DexFile Smali grammar, not this CLI. 74 methods of TermuxTasker 0.6.0 are affected. Patching another part of such a class keeps them, because only the text you hand back loses them: round-trip the class through `disassemble`/`assemble` and they are gone.
 * **`merge` does not rebalance.** It refuses duplicate classes across inputs and writes one dex; if any id section exceeds the 64K limit the write fails with the section named. Split the inputs first and merge each shard. `--api 35` produces a single-component DEX041 container, which is still subject to the per-component limits.
 
+## Community
+
+<p align="center">
+  <a href="https://t.me/+WeB9czfzI54zNWY5">
+    <img src="https://img.shields.io/badge/Telegram-Reverse%20Engineering%20Discussion-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram: Reverse Engineering Discussion" />
+  </a><br />
+  <a href="https://t.me/Fly_Phantom_Fly">
+    <img src="https://img.shields.io/badge/Telegram-%40Fly__Phantom__Fly-26A5E4?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram: @Fly_Phantom_Fly" />
+  </a>
+</p>
+
 ## Credits
 
 * **FlyPhantomFly** ([github.com/FlyPhantomFly](https://github.com/FlyPhantomFly)) — this CLI.
