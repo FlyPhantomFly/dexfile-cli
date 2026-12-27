@@ -22,6 +22,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Stated counts match the code
+        run: python3 .opencode/skills/dexfile-cli-count-sync/scripts/check_counts.py --no-github
       - name: Test and build
         run: |
           sh gradlew test shadowJar --console=plain
