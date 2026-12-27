@@ -46,6 +46,26 @@ final class ValidateCommand {
             scans.add(scanModel(rr.dex(), rr.version(), rr.api(), era));
         }
 
+        List<Object> headerIssues = new ArrayList<>();
+        List<Object> headerSkipped = new ArrayList<>();
+        for (DexUnit unit : units) {
+            ReadResult rr = unit.rr();
+            // only a dex that is the whole file or entry says how long it should be
+            boolean whole = rr.headerOffset() == 0 && !rr.version().isDexContainer();
+            List<Object> rows = DexHeader.mismatches(unit.data(), rr.headerOffset(), rr.version(),
+                    whole ? unit.data().length : -1);
+            if (rows == null) {
+                headerSkipped.add(unit.label(Json.obj("version", rr.version().name(),
+                        "reason", "a cdex checksum also covers data shared with other dexes")));
+                continue;
+            }
+            for (Object row : rows) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> labelled = (Map<String, Object>) row;
+                headerIssues.add(unit.label(labelled));
+            }
+        }
+
         // self-contained classpath: only the input's own classes are known.
         // A hierarchy that leaves the dex makes resolution non-determinable
         // (Result.exact() == false) — those references are counted as
@@ -267,6 +287,16 @@ final class ValidateCommand {
             out.put("missing_in_known_class_note", "the class is in this file and does not have the member; it is "
                     + "either inherited from a class outside the file or a broken reference");
         }
+        Map<String, Object> header = Json.obj("ok", headerIssues.isEmpty(),
+                "checked", units.size() - headerSkipped.size(), "mismatches", headerIssues);
+        if (!headerSkipped.isEmpty()) {
+            header.put("not_checked", headerSkipped);
+        }
+        if (!headerIssues.isEmpty()) {
+            header.put("note", "the header does not describe the bytes; this does not change ok, which is about "
+                    + "linkage and code. repair fixes the header of a flat dex");
+        }
+        out.put("header", header);
         attachScan(out, aggregateScans(scans, scans.get(0).readApi(), scans.get(0).readArt()), false);
         return out;
     }

@@ -140,7 +140,7 @@ final class DexInput {
             // — DexReader rejects a non-zero header_offset for anything but containers
             cache = DexIO.readCache(readOptions(version, api, era), data, dataOffset, 0, contentOffset);
         } catch (RuntimeException e) {
-            errors.add("api " + api + ": " + e.getMessage());
+            errors.add("api " + api + ": " + reason(e));
             return null;
         }
         if (deep) {
@@ -150,13 +150,24 @@ final class DexInput {
                     cls.getMethods();
                 }
             } catch (RuntimeException e) {
-                errors.add("api " + api + ": " + e.getMessage());
+                errors.add("api " + api + ": " + reason(e));
                 return null;
             }
         }
         String how = (dataOffset == 0 ? "flat" : "wrapped@" + Integer.toHexString(dataOffset))
                 + (contentOffset != 0 ? "/content@" + Integer.toHexString(contentOffset) : "");
         return new ReadResult(cache, cacheToDex(cache), version, how, dataOffset, api, era);
+    }
+
+    /** The library's message with the cause it wraps: "Failed to read class_defs item 7" alone says too little. */
+    private static String reason(RuntimeException e) {
+        Throwable root = e;
+        while (root.getCause() != null) {
+            root = root.getCause();
+        }
+        String message = String.valueOf(e.getMessage());
+        return root == e || root.getMessage() == null || message.contains(root.getMessage())
+                ? message : message + ": " + root.getMessage();
     }
 
     static ReadResult readAny(byte[] data, Integer apiOverride, String era, boolean deep) {
@@ -182,7 +193,9 @@ final class DexInput {
             throw new DexIO.InvalidDexFile(
                     "flat " + atZero.name() + " magic found but no API interpretation reads it (tried " +
                             java.util.Arrays.toString(apiLadder(atZero, apiOverride, era)) + "); last error at "
-                            + errors.get(errors.size() - 1));
+                            + errors.get(errors.size() - 1)
+                            + (errors.get(errors.size() - 1).contains("Implementation is null")
+                            ? " — a method that should have code has none; coverage lists them" : ""));
         }
         // magic scan: packer-shuffled dex, cdex inside vdex, any wrapped form
         List<Integer> candidates = new ArrayList<>();
@@ -435,9 +448,10 @@ final class DexInput {
     /**
      * One dex of an input. *dex* names it inside the input (null for a plain dex
      * file, "part0" in a container, "classes2.dex" or "classes.dex#part0" in an
-     * APK); *entry* is the APK entry alone, the name dex_swap wants.
+     * APK); *entry* is the APK entry alone, the name dex_swap wants. *data* is
+     * the file or entry it was read from, which the reader holds on to anyway.
      */
-    record DexUnit(String dex, String entry, ReadResult rr) {
+    record DexUnit(String dex, String entry, ReadResult rr, byte[] data) {
         /** Puts the dex name into a result row, when there is one. */
         Map<String, Object> label(Map<String, Object> row) {
             if (dex != null) {
@@ -474,15 +488,32 @@ final class DexInput {
         requirePin(v, apiOverride, era);
         int api = apiOverride != null ? apiOverride : v.getMinApi();
         List<ReadResult> out = new ArrayList<>();
+        int header = 0;
         for (DexIO.DexReaderCache cache : DexIO.readDexContainerCache(readOptions(v, apiOverride, era), data, 0)) {
             if (deep) {
                 for (ClassDef cls : cache.getClasses()) {
                     cls.getMethods();
                 }
             }
-            out.add(new ReadResult(cache, cacheToDex(cache), v, "part" + out.size(), 0, api, era));
+            out.add(new ReadResult(cache, cacheToDex(cache), v, "part" + out.size(), header, api, era));
+            header += DexHeader.s32(data, header + DexHeader.FILE_SIZE); // as the reader steps through them
         }
         return out;
+    }
+
+    /** The dex entries of an APK that ART loads, in load order. */
+    static List<ZipEntry> apkDexEntries(ZipFile zip, String input) {
+        TreeMap<Integer, ZipEntry> entries = new TreeMap<>();
+        for (ZipEntry e : java.util.Collections.list(zip.entries())) {
+            var m = APK_DEX.matcher(e.getName());
+            if (m.matches() && (m.group(1) == null || m.group(1).length() < 6)) {
+                entries.putIfAbsent(m.group(1) == null ? 1 : Integer.parseInt(m.group(1)), e);
+            }
+        }
+        if (entries.isEmpty()) {
+            throw new DexIO.NotADexFile("no classes*.dex entries inside '" + input + "'");
+        }
+        return List.copyOf(entries.values());
     }
 
     /**
@@ -496,10 +527,11 @@ final class DexInput {
     static void visit(String input, Integer apiOverride, String era, boolean deep, List<Object> skipped,
                       java.util.function.Predicate<DexUnit> visitor) {
         if (!isApk(input)) {
-            List<ReadResult> parts = readParts(readFile(input), apiOverride, era, true);
+            byte[] data = readFile(input);
+            List<ReadResult> parts = readParts(data, apiOverride, era, true);
             boolean container = parts.get(0).version().isDexContainer();
             for (ReadResult rr : parts) {
-                if (!visitor.test(new DexUnit(container ? rr.detected() : null, null, rr))) {
+                if (!visitor.test(new DexUnit(container ? rr.detected() : null, null, rr, data))) {
                     return;
                 }
             }
@@ -507,20 +539,11 @@ final class DexInput {
         }
         try (ZipCompat.Opened opened = ZipCompat.open(Path.of(input))) {
             ZipFile zip = opened.zip();
-            TreeMap<Integer, ZipEntry> entries = new TreeMap<>();
-            for (ZipEntry e : java.util.Collections.list(zip.entries())) {
-                var m = APK_DEX.matcher(e.getName());
-                if (m.matches() && (m.group(1) == null || m.group(1).length() < 6)) {
-                    entries.putIfAbsent(m.group(1) == null ? 1 : Integer.parseInt(m.group(1)), e);
-                }
-            }
-            if (entries.isEmpty()) {
-                throw new DexIO.NotADexFile("no classes*.dex entries inside '" + input + "'");
-            }
-            for (ZipEntry e : entries.values()) {
+            for (ZipEntry e : apkDexEntries(zip, input)) {
                 List<ReadResult> parts;
+                byte[] data;
                 try (InputStream in = zip.getInputStream(e)) {
-                    byte[] data = ExtractCommand.readBounded(in,
+                    data = ExtractCommand.readBounded(in,
                             ExtractCommand.DEFAULT_MAX_ENTRY_MB * 1024L * 1024L, e.getName());
                     DexVersion v = versionAt(data, 0);
                     parts = readParts(data, apiOverride, era, deep || v == null || v.isCompact());
@@ -540,7 +563,7 @@ final class DexInput {
                 boolean container = parts.get(0).version().isDexContainer();
                 for (ReadResult rr : parts) {
                     String name = container ? e.getName() + "#" + rr.detected() : e.getName();
-                    if (!visitor.test(new DexUnit(name, e.getName(), rr))) {
+                    if (!visitor.test(new DexUnit(name, e.getName(), rr, data))) {
                         return;
                     }
                 }

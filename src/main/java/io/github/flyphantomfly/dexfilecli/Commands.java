@@ -67,6 +67,19 @@ final class Commands {
         return PatchCommand.patch(input, opsPath, outPath, apiOverride, era, allowAmbiguous, false);
     }
 
+    static Map<String, Object> repair(String input, String outPath) {
+        return RepairCommand.repair(input, outPath);
+    }
+
+    static Map<String, Object> coverage(String input, int limit, Integer apiOverride, String era) {
+        return CoverageCommand.coverage(input, limit, apiOverride, era);
+    }
+
+    static Map<String, Object> recover(String base, String restored, String outPath, int limit, Integer apiOverride,
+                                       String era, boolean allowAmbiguous) {
+        return RecoverCommand.recover(base, restored, outPath, limit, apiOverride, era, allowAmbiguous);
+    }
+
     static Set<Integer> ambiguousBytes(DexVersion version) {
         return OdexGuard.ambiguousBytes(version);
     }

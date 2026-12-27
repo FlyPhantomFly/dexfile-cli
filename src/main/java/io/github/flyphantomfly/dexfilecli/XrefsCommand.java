@@ -133,7 +133,7 @@ final class XrefsCommand {
         report(out, n[2], skipped);
         if (n[0] == 0) {
             out.put("note", "matched by the class the instruction names: a call through a subclass names the "
-                    + "subclass, and reflection is not seen");
+                    + "subclass, and reflection is not seen (--reflections lists classes loaded by name)");
         }
         return out;
     }

@@ -7,6 +7,7 @@ import com.v7878.dex.immutable.Dex;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import static io.github.flyphantomfly.dexfilecli.DexInput.*;
@@ -19,6 +20,24 @@ final class InfoCommand {
     private InfoCommand() {
     }
 
+    /**
+     * More bytes per class than this and the file is a shell around a payload,
+     * not code. Real dexes run from a few hundred bytes to a few KB per class;
+     * the SecNeo shell this was measured on had 7.1 MB. Threshold and rule
+     * follow AndroidDecryptHub's classifyDexArtifact.
+     */
+    static final int CARRIER_BYTES_PER_CLASS = 1 << 20;
+
+    /** Whether *bytes* holding *classes* classes looks like code or like a carrier for something else. */
+    static Map<String, Object> shape(long bytes, int classes) {
+        long perClass = classes == 0 ? 0 : Math.round((double) bytes / classes);
+        boolean carrier = classes == 0 || perClass > CARRIER_BYTES_PER_CLASS;
+        String reason = classes == 0 ? "declares no classes"
+                : carrier ? String.format(Locale.ROOT, "%.1f MiB per class, over 1 MiB", perClass / 1048576.0)
+                : perClass + " bytes per class";
+        return Json.obj("bytes", bytes, "bytes_per_class", perClass, "carrier", carrier, "reason", reason);
+    }
+
     static Map<String, Object> info(String file, Integer apiOverride, boolean listClasses, int limit,
                                     String era, boolean scan) {
         byte[] data = readSingleDexFile(file, "info");
@@ -29,8 +48,10 @@ final class InfoCommand {
             List<Object> infos = new ArrayList<>();
             int readApi = apiOverride != null ? apiOverride : atZero.getMinApi();
             List<OdexScan> scans = new ArrayList<>();
+            int classes = 0;
             for (int i = 0; i < parts.length; i++) {
                 Map<String, Object> part = dexInfo(parts[i], atZero, "flat", "part" + i);
+                classes += parts[i].getClasses().size();
                 if (scan) {
                     OdexScan s = scanModel(parts[i], atZero, readApi, era);
                     scans.add(s);
@@ -39,7 +60,10 @@ final class InfoCommand {
                 infos.add(part);
             }
             Map<String, Object> out = Json.obj("file", file, "container", true, "version", atZero.name(),
-                    "parts", infos, "part_count", parts.length);
+                    "parts", infos, "part_count", parts.length,
+                    // for the container, not per part: the parts share one data section, and the
+                    // last header alone counts it, so a part's own size says nothing about its classes
+                    "shape", shape(data.length, classes));
             if (scan) {
                 boolean art = readArtOf(readApi, era);
                 out.putAll(aggregateScans(scans, readApi, art).toJson());
@@ -48,6 +72,9 @@ final class InfoCommand {
         }
         ReadResult rr = readAny(data, apiOverride, era, listClasses || scan);
         Map<String, Object> out = dexInfo(rr);
+        // a flat file counts whole, payload behind the dex included: that is where a shell keeps it
+        out.put("shape", shape(rr.headerOffset() == 0 ? data.length
+                : DexHeader.u32(data, rr.headerOffset() + DexHeader.FILE_SIZE), rr.cache().getClasses().size()));
         out.put("file", file);
         if (scan) {
             attachScan(out, scanModel(rr.dex(), rr.version(), rr.api(), era), false);

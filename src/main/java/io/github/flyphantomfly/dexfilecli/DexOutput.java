@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import static io.github.flyphantomfly.dexfilecli.DexInput.*;
 import static io.github.flyphantomfly.dexfilecli.OdexGuard.*;
@@ -174,6 +175,16 @@ final class DexOutput {
      * exiting 0 with a corrupt dex.
      */
     static ReadResult writeVerifiedDex(String path, byte[] out, String command) {
+        ReadResult[] first = new ReadResult[1];
+        replaceFile(path, out, command, written -> first[0] = readBack(written, command, path).get(0));
+        return first[0];
+    }
+
+    /**
+     * Stage *out* beside *path*, hand the staged bytes to *verify*, and move
+     * them into place; anything that fails leaves the target as it was.
+     */
+    static void replaceFile(String path, byte[] out, String command, Consumer<byte[]> verify) {
         Path dest = Path.of(path);
         // A symlink names the file it points at. Moving the staging file onto
         // the link replaced the link with a regular file and left the real file
@@ -202,9 +213,8 @@ final class DexOutput {
             throw new UsageException("the " + (command != null ? command : "write")
                     + " output could not be re-read for verification: " + e.getMessage());
         }
-        ReadResult readBack;
         try {
-            readBack = readBack(written, command, path).get(0);
+            verify.accept(written);
         } catch (RuntimeException e) {
             try {
                 Files.deleteIfExists(staging);
@@ -229,7 +239,6 @@ final class DexOutput {
             throw new UsageException("could not move the verified output into place: "
                     + e.getMessage());
         }
-        return readBack;
     }
 
     /** Every dex in *bytes*, read deeply; a write that does not read back is an error. */

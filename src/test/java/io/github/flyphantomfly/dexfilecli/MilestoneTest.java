@@ -35,7 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class MilestoneTest {
 
-    private static byte[] build(DexVersion version) {
+    static byte[] build(DexVersion version) {
         int api = version.getMaxApi();
         int flags = AccessFlag.PUBLIC.value() | AccessFlag.STATIC.value();
         ClassDef cls = ClassBuilder.build(TypeId.of("Ltest/M;"), cb -> cb

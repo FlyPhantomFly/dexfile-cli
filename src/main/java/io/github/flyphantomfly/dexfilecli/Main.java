@@ -42,14 +42,19 @@ public final class Main {
               dexfile-cli disassemble <dex|container|apk> --class C [--method M [--descriptor D]] [--out PATH]
               dexfile-cli xrefs <dex|container|apk> --class C[,C2...] [--method M | --field F] [--descriptor D] [--limit N]
                           or: --string S
+                          or: --reflections
               dexfile-cli strings <dex|container|apk> [--regex R] [--usage] [--limit N]
               dexfile-cli methods <dex|container|apk> [--class-filter S] [--method-filter S] [--flag NATIVE] [--calls] [--limit N]
+              dexfile-cli repair <dex> [--out PATH]
+              dexfile-cli coverage <dex|container|apk> [--limit N] [--api N]
+              dexfile-cli recover <base dex> <restored dex> [--out PATH] [--limit N] [--api N]
               dexfile-cli version
 
             global flags (usable on any subcommand):
               --api N                     pin the target-API interpretation (read + write); must be >= 1
               --era dalvik|art            pin the runtime era on read + write
-              --limit N                   listing cap (info --classes 100, xrefs/strings/methods 200)
+              --limit N                   listing cap (info --classes 100; xrefs, strings, methods,
+                                          coverage and recover 200)
               --out DIR|PATH              output location
               --to VERSION                convert target version (007-041 or cdex001;
                                           milestones round-trip their own version only)
@@ -58,6 +63,7 @@ public final class Main {
               --method NAME, --field NAME the member (disassemble, xrefs)
               --descriptor D              one overload, e.g. (I)V, or a field's type
               --string S                  xrefs: an exact string
+              --reflections               xrefs: the classes loaded by name (Class.forName, loadClass)
               --regex R                   strings: a Java regex, matched anywhere in the string
               --usage                     strings: only strings in use, with the methods that use them
               --class-filter, --method-filter S  methods: part of the class or method name
@@ -70,7 +76,7 @@ public final class Main {
               --scan                      info: walk instruction bodies (odex/ambiguity report)
               --classes                   info: list classes
               --allow-ambiguous-odex      proceed past era-ambiguous odex opcodes
-                                          (convert/patch/merge/split; warning in the JSON)
+                                          (convert/patch/merge/split/recover; warning in the JSON)
               --allow-cdex                merge: write cdex output
 
             flags accept --flag value or --flag=value; a value flag with no value, and any
@@ -102,7 +108,8 @@ public final class Main {
     static final List<String> SUBCOMMANDS = List.of(
             "info", "extract", "convert", "patch", "assemble",
             "split", "outline", "validate", "merge",
-            "disassemble", "xrefs", "strings", "methods", "version");
+            "disassemble", "xrefs", "strings", "methods",
+            "repair", "coverage", "recover", "version");
 
     /** The declared flags: exactly the ones Main reads today, plus --max-entry-mb (A1) and --args-file (A5). */
     // package-private for CliFlagsInventoryTest (the wrapper<jar> contract)
@@ -125,6 +132,7 @@ public final class Main {
             new FlagSpec("class-filter", true),
             new FlagSpec("method-filter", true),
             new FlagSpec("flag", true),
+            new FlagSpec("reflections", false),
             new FlagSpec("usage", false),
             new FlagSpec("calls", false),
             new FlagSpec("dry-run", false),
@@ -297,6 +305,13 @@ public final class Main {
             }
             case "xrefs" -> {
                 require(positional.size() == 1, "xrefs needs exactly one input file");
+                if (flags.containsKey("reflections")) {
+                    for (String other : List.of("class", "method", "field", "descriptor", "string")) {
+                        require(!flags.containsKey(other), "--reflections does not go with --" + other);
+                    }
+                    out = ReflectionScan.reflections(positional.get(0), limit != null ? limit : 200, api, era);
+                    break;
+                }
                 out = XrefsCommand.xrefs(positional.get(0), XrefsCommand.query(flags.get("class"),
                         flags.get("method"), flags.get("field"), flags.get("descriptor"), flags.get("string")),
                         limit != null ? limit : 200, api, era);
@@ -310,6 +325,19 @@ public final class Main {
                 require(positional.size() == 1, "methods needs exactly one input file");
                 out = MethodsCommand.methods(positional.get(0), flags.get("class-filter"), flags.get("method-filter"),
                         flags.get("flag"), flags.containsKey("calls"), limit != null ? limit : 200, api, era);
+            }
+            case "repair" -> {
+                require(positional.size() == 1, "repair needs exactly one dex file");
+                out = Commands.repair(positional.get(0), flags.get("out"));
+            }
+            case "coverage" -> {
+                require(positional.size() == 1, "coverage needs exactly one input file");
+                out = Commands.coverage(positional.get(0), limit != null ? limit : 200, api, era);
+            }
+            case "recover" -> {
+                require(positional.size() == 2, "recover needs two dex files: the base and the restored dump");
+                out = Commands.recover(positional.get(0), positional.get(1), flags.get("out"),
+                        limit != null ? limit : 200, api, era, allowAmbiguous);
             }
             case "version" -> {
                 require(positional.isEmpty(), "version takes no arguments");
