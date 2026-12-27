@@ -10,7 +10,7 @@ Needs dexfile-cli 0.9.0 or later. Work on copies: every command writes a new fil
 ## Order of work
 
 1. `info <file>`: `shape.carrier: true` means no classes, or more than 1 MiB per class. That file is probably a shell around a payload, so look for the payload before the code.
-2. `validate <file>`: `header.mismatches` names each header field that does not match the bytes. The top-level `ok` does not change for a bad header, so read `header.ok` too. `bad_map` issues (from the version after 0.9.0) do: the section map does not describe the file and ART refuses it, whatever the header says.
+2. `validate <file>`: `header.mismatches` names each header field that does not match the bytes. The top-level `ok` does not change for a bad header, so read `header.ok` too. `bad_map` issues (since 0.10.0) do: the section map does not describe the file and ART refuses it, whatever the header says.
 3. `repair <file>` writes `<name>.repaired.dex`. Read `reads_back`: `false` means the header is right now but the content is damaged or cut short.
 4. `coverage <file>`: `recovery_rate` and `without_code`. It reads a dex the other commands refuse with "Implementation is null".
 5. `recover <base> <restored>` takes the missing code from a second dump and writes `<name>.recovered.dex`. Repeat on its output with a third dump while `unrecovered_methods` is not empty.
