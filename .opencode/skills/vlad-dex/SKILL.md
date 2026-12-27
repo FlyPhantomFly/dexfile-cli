@@ -42,6 +42,7 @@ decompile, and third-party tools mislead:
 | per-class API surface | `outline <part.dex> --class <dotted.Name>` | fields (name/type/flags), methods (name/descriptor/flags/registers), super, interfaces, annotation count. Missing class → usage error, exit 2 |
 | version conversion | `convert <file> --to 037` | containers convert **per part** (`<out>.partN.037.dex` naming); counts preserved; `odex_instructions` key appears only when > 0 (these frameworks are non-quickened → absent). 041→041 round-trip preserves part count + sums |
 | 64K splitting | `split <part> --out DIR` | a 6,613-class framework part balanced to **1 part** (well under 64K refs); `total_classes` preserved |
+| bodies per method | `coverage <file>` | reads the container; every concrete method is `zeroed` and `recovery_rate` is 0.0 (android-26: 37,467 of 44,306 methods; 37.2: 58,207 of 65,744). Checked 2026-12-27 on 0.9.0 |
 | patch round-trip | `patch <part> --ops ops.json --out out.dex` | mechanically fine (re-read counts identical), but code-touching ops (`replace-const-string`, `replace-method-body`) **always match 0 here — there is no code** |
 
 ## Verification anchors (use for regression checks)
@@ -58,6 +59,8 @@ sanity canary that conversion preserved members.
 
 ## Gotchas
 
+0. `info` gives a container one `shape` for the whole file. A part has no size of its own to
+   judge: in 37.2 the first part's `file_size` is 120 and the last one counts all the data.
 1. `info` on these files never returns top-level `counts` — read `parts[].counts`.
 2. `--classes` on a **container** is ignored (the container branch returns before the class
    listing) — extract first, then list the part.

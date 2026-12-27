@@ -73,7 +73,9 @@ bytes are separated by dex version, not options.
 3. `map_items: 0` on all four files is expected for these pre-release formats.
 4. The corpus is a framework, so `validate` will report many `references_unknown`
    for hierarchy links that leave the dex. That is by design.
-5. Written odex opcodes are verbatim: analysis tools may not resolve quickened
+5. `validate` reports a checksum and signature mismatch in `header` for the two dey files
+   and none for the flat ones. The top-level `ok` does not depend on it.
+6. Written odex opcodes are verbatim: analysis tools may not resolve quickened
    references. For code-level odex testing also see the
    [boot-framework skill](../boot-framework/SKILL.md); for the pre-release milestone
    cores (dex007/012 and M2/M4) see the

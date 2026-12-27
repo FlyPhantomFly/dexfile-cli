@@ -1,14 +1,16 @@
 # dexfile-cli
 
-A command-line tool for working with Android dex files: inspect them, search and disassemble a whole APK, pull dexes out of it, convert between dex versions, apply small targeted patches, assemble a class from smali, validate a dex's linkage and method bodies, merge dexes back into one, split a big dex under the 64K-reference limit. All the format-heavy lifting is done by [DexFile](https://github.com/vova7878/DexFile) and [Smali](https://github.com/vova7878/DexFile/tree/main/smali) (Vladimir Kozelkov's `com.v7878` libraries); this repo wraps them in a single self-contained jar with a dozen subcommands.
+A command-line tool for working with Android dex files: inspect them, search and disassemble a whole APK, pull dexes out of it, convert between dex versions, apply small targeted patches, assemble a class from smali, validate a dex's linkage and method bodies, merge dexes back into one, split a big dex under the 64K-reference limit, and put a dumped dex back in order: repair its header, see which methods lost their code, take the code from a second dump. All the format-heavy lifting is done by [DexFile](https://github.com/vova7878/DexFile) and [Smali](https://github.com/vova7878/DexFile/tree/main/smali) (Vladimir Kozelkov's `com.v7878` libraries); this repo wraps them in a single self-contained jar with 16 subcommands.
 
 Every invocation prints exactly one JSON object on stdout; human-readable logs go to stderr. That contract is deliberate — the tool is meant to be driven by scripts and other programs, not poked at interactively.
 
 ```
 $ java -jar dexfile-cli.jar info hello.dex
 {"version":"DEX035","target_api":34,"compact":false,"container":false,"detected":"flat",
- "counts":{"classes":1,"methods":2,"fields":1,"strings":13,"types":7,"map_items":12,
- "method_handles":0,"call_sites":0},"file":"hello.dex"}
+ "counts":{"classes":1,"methods":4,"fields":2,"strings":14,"types":7,
+ "map_items":13,"method_handles":0,"call_sites":0},
+ "shape":{"bytes":736,"bytes_per_class":736,"carrier":false,
+ "reason":"736 bytes per class"},"file":"hello.dex"}
 ```
 
 ## How this differs from the DexFile repo
@@ -17,7 +19,7 @@ If you were looking for the library itself, that's [vova7878/DexFile](https://gi
 
 | | DexFile (upstream) | dexfile-cli (this repo) |
 | --- | --- | --- |
-| Shape | Java library (`com.v7878.dex.*`) — you write Java/Kotlin against its API | Runnable CLI — a dozen subcommands, no code to write |
+| Shape | Java library (`com.v7878.dex.*`) — you write Java/Kotlin against its API | Runnable CLI — 16 subcommands, no code to write |
 | Output | In-process objects you consume however you like | One JSON object per run on stdout, logs on stderr, fixed exit codes |
 | Reading | Reads whatever you point it at: flat dex, containers, cdex | Same, plus a magic-scan fallback that hunts for dex/cdex magics anywhere in the file (vdex-era cdex, packer-shuffled dex, dey-embedded dex) and an API ladder (34 → 28 → 21 → 19 → min; the pre-release 007/009/012/013 pin to their era api) that retries the read under different target-API interpretations, odex instructions always enabled |
 | APKs | — | `outline`, `disassemble`, `xrefs`, `strings`, `methods`, `validate` and `patch` take the APK itself; `extract` pulls out every `*.dex` entry (041 containers get split into parts) |
@@ -49,22 +51,25 @@ java -jar build/libs/dexfile-cli.jar <subcommand> [options]
 
 | Subcommand | What it does |
 | --- | --- |
-| `info <dex\|container\|vdex>` | version, target API, class/method/field/string counts; `--classes` adds a sorted class list (first 100, or `--limit N`) — and switches to a full-model read, see below |
+| `info <dex\|container\|vdex>` | version, target API, class/method/field/string counts; `--classes` adds a sorted class list (first 100, or `--limit N`) — and switches to a full-model read, see below. `shape` says whether the size fits the class count: `carrier: true` means no classes, or over 1 MiB per class, so look for a payload rather than code. A 041 container gets one `shape` for the whole file |
 | `extract <apk\|dex\|vdex>` | pull every `*.dex` entry into a directory (default `<input>_dex_extract`); entry names that escape the output directory (`..`, absolute) are skipped and reported in `skipped`, never written outside it; entries that would land on the same file (duplicate names, aliases like `sub/../classes.dex`, or a flat entry named like a container part) are each written under their own `.dupN` name with a `duplicate_entry` warning, and a container part that would collide is renamed with `renamed_from` set, so nothing is overwritten; entries over `--max-entry-mb` (default 256 MiB) are refused the same way. `skipped` carries a `reason` per entry: `escapes_out_dir`, `bad_name`, `too_large`, `cannot_write` (the entry's own name cannot be written: a path component over 255 bytes, or a name that needs a folder where a file already sits, as `classes.dex/x.dex` does), `unreadable_entry` (the zip entry cannot be read), `invalid_dex` (a dex or 041 container that does not read, with the library's `error`) or `not_a_dex` (its bytes are not dex content; nothing is written). A bare input that is not a dex fails with `not_a_dex`, rc 3. A write that fails for a reason outside the archive (the target is a directory, the disk is full) is still a usage error, rc 2 |
 | `convert <in> --to 007…041\|cdex001` | read any supported version → write the target version. The modern versions are cross-version rewrites; `007`/`009`/`012`/`013` are same-version milestone round-trips only (convert to 035+ to rewrite). `cdex001` writes a standalone artifact, not a loadable dex |
 | `patch <in> --ops <ops.json>` | apply the ops described below; `--dry-run` reports what each op matches and which methods it touches, and writes nothing |
 | `assemble <smali_file>` | one smali class → dex |
 | `split <dex>` | shard the class list across dex files under the 64K-reference limit; the balancer picks the part count |
-| `validate <in>` | linkage + method-body diagnostics over a self-contained classpath: duplicate classes, super-is-interface, member-reference resolution errors, per-method analysis failures. Framework classes are outside the classpath — those references are counted `references_unknown`, never flagged. `--max-issues N` caps the shown list (default 200); `issues_total` and `truncated` keep the count honest |
+| `validate <in>` | linkage + method-body diagnostics over a self-contained classpath: duplicate classes, super-is-interface, member-reference resolution errors, per-method analysis failures. Framework classes are outside the classpath — those references are counted `references_unknown`, never flagged. `--max-issues N` caps the shown list (default 200); `issues_total` and `truncated` keep the count honest. `header` says whether each dex header (`file_size`, `header_size`, checksum, signature) matches its bytes; a mismatch does not change `ok` |
 | `merge <dex...>` | the reverse of `split`: concatenate class lists into one dex, refusing class collisions across inputs. `--allow-cdex` writes standalone cdex; `--api 35` writes a single-component DEX041 container |
+| `repair <dex>` | make a dumped dex's header describe its bytes again: `file_size`, checksum and signature, plus `header_size` and the endian tag when they were zeroed. Nothing else changes. Writes `<input>.repaired.dex` unless you pass `--out` |
+| `coverage <in>` | how many methods that should have code do, and which do not. Reads dexes the other commands refuse because of it |
+| `recover <base> <restored>` | take the method bodies a dump lacks from a second dump that has them. Writes `<base>.recovered.dex` unless you pass `--out` |
 | `version` (or `--version`) | this build's version and the DexFile release it carries |
 | `disassemble <in> --class <name>` | the class's smali; `--method NAME` (with `--descriptor '(I)V'` for one overload) gives only that method, `--out FILE` writes the text to a file. The smali goes straight back into `assemble`, `add-class` or `replace-method-body`, with one exception: annotations on the parameters of an abstract or interface method (see Honest limits) |
-| `xrefs <in> --class <name>` | every instruction that refers to the class or a member of it, with the calling method, opcode and code offset. `--method` or `--field` (and `--descriptor`) narrows it to one member, a comma-separated `--class` asks about several classes in one run, and `--string TEXT` finds the users of an exact string, static field values included |
+| `xrefs <in> --class <name>` | every instruction that refers to the class or a member of it, with the calling method, opcode and code offset. `--method` or `--field` (and `--descriptor`) narrows it to one member, a comma-separated `--class` asks about several classes in one run, and `--string TEXT` finds the users of an exact string, static field values included. `--reflections` lists the classes loaded by name instead, see below |
 | `strings <in>` | the string tables, filtered by `--regex`; `--usage` keeps only strings that code or a static field uses and names the users |
 | `methods <in>` | methods by `--class-filter`, `--method-filter` and `--flag NATIVE`; `--calls` adds callers and callees, also for framework methods the code calls |
 | `outline <in> --class <name>` | per-class outline without decompiling — descriptor, super, interfaces, formatted access flags, fields (name/type/flags), methods (name/descriptor/flags/registers), annotation count, dex version; class names are Java-style dotted or descriptors, like the patch ops |
 
-`<in>` is a dex, a dex 041 container or an APK. An APK means its root `classes.dex`, `classes2.dex`, `classes3.dex`… entries in load order, the names ART loads (`classes1.dex` or `classes02.dex` are not read), and rows then carry a `dex` field. `xrefs`, `strings` and `methods` list 200 rows unless you pass `--limit N`; `total` always counts everything. A dex entry or class that cannot be read is reported in `skipped` or `unreadable_classes`, never dropped silently.
+`<in>` is a dex, a dex 041 container or an APK. An APK means its root `classes.dex`, `classes2.dex`, `classes3.dex`… entries in load order, the names ART loads (`classes1.dex` or `classes02.dex` are not read), and rows then carry a `dex` field. `xrefs`, `strings`, `methods`, `coverage` and `recover` list 200 rows unless you pass `--limit N`; `total` always counts everything. A dex entry or class that cannot be read is reported in `skipped` or `unreadable_classes`, never dropped silently.
 
 Options:
 
@@ -123,6 +128,25 @@ Worth knowing:
 * The result reports a `matched` count per op — every op reports its own count, even two ops with the same fields (the second of two identical string replacements reports 0), and a definition rename counts for the op that requested it (renaming an unreferenced method or field reports ≥ 1). `matched: 0` means that op found nothing — almost always a name typo (the explanatory note is only attached when something actually matched 0; a fully-matching patch carries no note).
 * `new_unresolved_references` appears when the result refers to members its own classes do not have, other than those the input already missed (followed through this pass's renames), with the counts, `new` among them, and a sample. `references_to_deleted_classes` appears when the result still refers to classes a `delete-class` op removed, with those classes and a sample of the member references. Treat either as a broken patch until you have looked.
 
+### Dumped and unpacked dexes
+
+A dex taken from memory often has a stale or wiped header, and a packer may have taken the code out of its methods. The usual order is `repair`, `coverage`, `recover`:
+
+```
+java -jar dexfile-cli.jar repair dump.dex                     # → dump.repaired.dex
+java -jar dexfile-cli.jar coverage dump.repaired.dex          # recovery_rate, without_code
+java -jar dexfile-cli.jar recover dump.repaired.dex later.dex # → dump.repaired.recovered.dex
+```
+
+* `repair` works on raw bytes, so it accepts a `file_size` the other commands refuse. The result has the fields `before` and `after`, `changed`, and `reads_back`, which says whether the file reads as a dex now. A dump that is cut short is still written, with `reads_back: false`.
+* When a dex is followed by other bytes and its checksum and signature match without them, `repair` leaves the header alone and says so in `warnings`: counting those bytes in would break a header that is right.
+* `repair` refuses cdex and 041 containers, a file that does not start with a dex magic, and a `header_size` that is wrong but not zero.
+* `coverage` sorts methods into `native`, `abstract`, `present`, `missing` (no code), `zeroed` (no instructions, or only zeros, which no real method is) and `malformed` (the code offset does not name a code item). `recovery_rate` is `present` out of the methods that should have code.
+* `recover` pairs methods by class, name and descriptor, so the two dumps may have different id tables. It fills in `missing`, `zeroed` and `malformed` methods and leaves the rest alone. A method neither dump has code for stays without code and is listed in `unrecovered_methods` with the reason; run `recover` again on the output with another dump.
+* ART refuses a dex with a wrong checksum or `file_size`, or with a method that should have code and has none. It does not check the signature (tried on Android 16).
+
+`xrefs --reflections` follows the name passed to `Class.forName` and `loadClass` back through moves, casts and branches. Each call lists the constants that can reach it in `targets`, and in `unresolved` where a name that is not a constant comes from. All names found are in the top-level `targets`.
+
 ## Honest limits
 
 * This CLI is a thin shell; all format capability comes from DexFile. This repo has a JUnit suite (`sh gradlew test`) and android-re-mcp's tests run the released jar, but no test run makes your particular file a verified case — if you convert or patch something you care about, sanity-check it (compare `info` counts before/after, then decompile the result before you trust it).
@@ -134,7 +158,11 @@ Worth knowing:
 * vdex from the newest ART (v27+ containers, Android 13+) carries **no embedded dex** — the dex lives in the APK. The magic scan honestly reports "no readable dex magic" for those. Everything older that embeds cdex or dex parts reads (see above).
 * cdex can only be *written* as a standalone file, which isn't loadable via `PathClassLoader` on-device — treat it as a conversion/analysis artifact. `convert --to cdex001` and `merge --allow-cdex` are the opt-ins for writing it. For standard targets, DEX037 (introduced in API 24) is the right landing for cdex-era content: cdex doesn't record the dex version it was converted from — just a one-bit flags field (0 = the source was a DEX035, 1 = later) — and the difference is verification semantics, not opcodes: DEX035 forbids default methods in interfaces and doesn't require classes in topological order (super before sub — cycles are even representable, though unloadable), while 037+ enforces the order. `patch` rewrites cdex to 037 by default; for `convert`, pass `--to 037`.
 * `info`, `convert`, `split` and `merge` want a single dex. Hand them a 041 container and they'll tell you to run `extract` or `convert` first; hand them an APK and they refuse it and name `extract` (they used to answer about whichever dex the magic scan found first in an APK whose entries are stored uncompressed).
-* `xrefs` matches the class an instruction names, and the exception type of a `.catch` handler (reported with `op: ".catch"` at the address it guards). A call through a subclass names the subclass, and reflection is invisible.
+* `xrefs` matches the class an instruction names, and the exception type of a `.catch` handler (reported with `op: ".catch"` at the address it guards). A call through a subclass names the subclass, and reflection is invisible to `--class`.
+* `xrefs --reflections` is static and looks at one method at a time: a name that is decrypted, built or passed in stays in `unresolved`, and so does one read from a field. Reflection through method handles or native code is not followed.
+* `repair` fixes bookkeeping, not content: it does not check `map_off`, `data_size` or the payload, and a repaired header does not make a damaged dex valid.
+* `coverage` checks that a code item is whole, not that its instructions mean anything: a body that is encrypted in place counts as `present`. `validate` is the next check. Coverage and `recover` read DEX035 and later, `recover` flat dexes only; neither reads cdex.
+* `info`'s `carrier` is a rule of thumb: it tells you what to look at next, and one huge class can trip it.
 * **`validate` is not the ART verifier.** It runs DexFile's `ClassPath`/`analysis` package over only the classes in the input: a reference whose hierarchy leaves it (framework classes) is non-determinable and counted in `references_unknown`, never reported as broken. When the hierarchy ends at `java.lang.Object` inside the file, a member nobody declares is an `unresolved_method`/`unresolved_field` error. When it leaves the file, such a member is counted in `missing_in_known_class` with a sample: usually inherited framework members, sometimes a broken reference. Quickened odex instructions are not analyzable (`analysis_failed` names the limitation). Treat findings as diagnostics, not a runtime verdict.
 * **An APK flagged "encrypted" is read anyway.** Setting bit 0 of a zip entry's general-purpose flags makes `ZipFile` refuse the whole archive (`invalid CEN header (encrypted entry)`) while ART ignores it, so packers set it to stop tools. When, and only when, that is what stops the reader, the archive is retried on a temporary copy with the bit cleared, and `extract` says so in `notes`. A genuinely corrupt zip still fails.
 * **A wrapper holding several dexes reports them all.** A vdex can hold more than one dex; the magic scan used to answer with the first that read. `extract` writes each one from its own offset, cut to its own `file_size`, as `<name>.partN.dex`. A compact dex (cdex) is reported but not written — its strings and code live in a shared section outside that size, so the slice is not a dex on its own: run `convert` for those.
@@ -155,7 +183,8 @@ Worth knowing:
 ## Credits
 
 * **FlyPhantomFly** ([github.com/FlyPhantomFly](https://github.com/FlyPhantomFly)) — this CLI.
-* **Vladimir Kozelkov** ([vova7878](https://github.com/vova7878)) — [DexFile](https://github.com/vova7878/DexFile), [Smali](https://github.com/vova7878/DexFile/tree/main/smali) and AndroidMisc. They're bundled in the jar and this project wouldn't exist without them — the CLI is about 4,900 lines on top of their work.
+* **AndroidDecryptHub** ([decrypthub/AndroidDecryptHub](https://github.com/decrypthub/AndroidDecryptHub), MIT) — the carrier rule in `info` follows its `classifyDexArtifact`.
+* **Vladimir Kozelkov** ([vova7878](https://github.com/vova7878)) — [DexFile](https://github.com/vova7878/DexFile), [Smali](https://github.com/vova7878/DexFile/tree/main/smali) and AndroidMisc. They're bundled in the jar and this project wouldn't exist without them — the CLI is about 7,100 lines on top of their work.
 * DexFile v1.8.0 added the milestone versions, the Android 7.x lambda opcodes (the CLI turns them on for api 24–25, read and write), the `IndexedSet`/`IndexedMap` model and the version-aware `Opcode.candidates` claimant query.
 
 License for this repo is MIT (© FlyPhantomFly) — see [LICENSE](LICENSE), which also carries the third-party notice for the bundled libraries.

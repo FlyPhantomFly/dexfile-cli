@@ -1,6 +1,6 @@
 # Skill pack
 
-Six skills live under `.opencode/skills/<skill-id>/SKILL.md` — that's where OpenCode
+Seven skills live under `.opencode/skills/<skill-id>/SKILL.md` — that's where OpenCode
 looks for project skills. The directory name is the skill ID, `SKILL.md` is the entry
 point, and `references/` and `scripts/` sit next to it. This index file stays outside
 that directory so OpenCode doesn't pick it up as a flat skill. Paths are repo-root
@@ -11,7 +11,7 @@ the repo, so each corpus skill says where its files come from.
 
 ## What's in here
 
-Six skills: one library API reference, one format reference, and four corpus cookbooks.
+Seven skills: one library API reference, one format reference, four corpus cookbooks and one workflow.
 
 1. **[dexfile](skills/dexfile/SKILL.md)** — a reference skill for
    [DexFile](https://github.com/vova7878/DexFile) (v1.8.0 from Maven Central,
@@ -44,6 +44,10 @@ Six skills: one library API reference, one format reference, and four corpus coo
    `tests/milestone-dex/` (dex007, dex009 M2/M3, dex012, dex013 plus dey wrappers; 702 /
    2,259 / 3,001 / 3,007 / 3,008 classes). Covers reading, same-version round-trips,
    conversion to modern, and patching (written as DEX035).
+
+7. **[dumped-dex](skills/dumped-dex/SKILL.md)** — the workflow for a dex taken from memory
+   or out of a packer: `info` shape, `validate` header report, `repair`, `coverage`,
+   `recover` and `xrefs --reflections`, with what ART accepts. Needs no corpus.
 
 ## Local test corpora
 

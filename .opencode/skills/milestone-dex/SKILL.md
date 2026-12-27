@@ -46,6 +46,11 @@ matter. The flat files have no map section (`map_items: 0`).
 - **`--api`:** the CLI requires `--api >= 1`; the read ladder pins the milestone API
   window automatically (dex007 = -4, dex009 = -3…-2, dex012 = -1, dex013 = 0), so no
   negative `--api` is needed.
+- **`xrefs --reflections`** (2026-12-27, 0.9.0): calls found / not resolved to a constant
+  are m1 26/14, m2 62/39, m3 85/56, m4 88/56, m5 88/56. The methods are rewritten to modern
+  instructions for the analysis; the reported offsets are the input's.
+- **`coverage`** refuses these versions (exit 2): `convert --to 035` first. `validate`
+  reports the header of all five flat files as matching.
 - **`info --scan`:** these files use the legacy `m-*` instruction set, not the
   odex-only set, so no `odex_instructions`/`ambiguous_*` keys appear. They are not an
   ambiguity corpus.

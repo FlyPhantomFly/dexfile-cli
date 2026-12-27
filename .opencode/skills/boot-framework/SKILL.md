@@ -69,7 +69,9 @@ figures as not verifiable here.)
    with no ambiguous bytes (CDEX001 claimants are separated by dex version, not
    options). `--era art` is the cleaner pin than `--api 28`: it locks the runtime
    family on read and write while the api ladder still picks the level.
-6. For genuine dalvik-era odex (`INVOKE_DIRECT_EMPTY`), see the
+6. `validate` lists this cdex under `header.not_checked`: a cdex checksum also covers data
+   shared with other dexes. `coverage` and `repair` refuse the wrapper.
+7. For genuine dalvik-era odex (`INVOKE_DIRECT_EMPTY`), see the
    [android-legacy skill](../android-legacy/SKILL.md) instead.
 
 ## Pair with
