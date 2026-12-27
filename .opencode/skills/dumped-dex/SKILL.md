@@ -10,7 +10,7 @@ Needs dexfile-cli 0.9.0 or later. Work on copies: every command writes a new fil
 ## Order of work
 
 1. `info <file>`: `shape.carrier: true` means no classes, or more than 1 MiB per class. That file is probably a shell around a payload, so look for the payload before the code.
-2. `validate <file>`: `header.mismatches` names each header field that does not match the bytes. The top-level `ok` does not change for a bad header, so read `header.ok` too.
+2. `validate <file>`: `header.mismatches` names each header field that does not match the bytes. The top-level `ok` does not change for a bad header, so read `header.ok` too. `bad_map` issues (from the version after 0.9.0) do: the section map does not describe the file and ART refuses it, whatever the header says.
 3. `repair <file>` writes `<name>.repaired.dex`. Read `reads_back`: `false` means the header is right now but the content is damaged or cut short.
 4. `coverage <file>`: `recovery_rate` and `without_code`. It reads a dex the other commands refuse with "Implementation is null".
 5. `recover <base> <restored>` takes the missing code from a second dump and writes `<name>.recovered.dex`. Repeat on its output with a third dump while `unrecovered_methods` is not empty.
@@ -34,9 +34,10 @@ A `recovery_rate` of `null` means that no method should have code.
 1. ART checks the checksum and `file_size`, and ignores the signature (tried on Android 16). A dex that loads can still have a wrong signature.
 2. When a good dex is followed by other bytes, `repair` leaves the header alone and warns. Cut the file to its `file_size` if you want only the dex.
 3. `repair` refuses cdex, 041 containers and wrapped dexes: run `extract` or `convert` first.
-4. `recover` wants two flat DEX035 to DEX040 files, and pairs methods by class, name and descriptor. The dumps may have different id tables, but not renamed classes.
-5. `coverage` refuses the pre-release versions 007 to 013: `convert --to 035` first.
-6. `recover` writes a file even when some methods stay without code, and says so in `warning`. ART refuses such a file.
+4. `repair` does not touch the section map. For `bad_map` issues, `convert --to` the same version writes the dex again with a new map, provided that the rest reads.
+5. `recover` wants two flat DEX035 to DEX040 files, and pairs methods by class, name and descriptor. The dumps may have different id tables, but not renamed classes.
+6. `coverage` refuses the pre-release versions 007 to 013: `convert --to 035` first.
+7. `recover` writes a file even when some methods stay without code, and says so in `warning`. ART refuses such a file.
 
 ## Test material
 

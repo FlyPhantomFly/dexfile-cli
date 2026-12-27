@@ -69,7 +69,7 @@ final class RawCode {
         return !version.isCompact() && !version.isMilestone();
     }
 
-    private static final class Cursor {
+    static final class Cursor {
         final byte[] data;
         int at;
 
@@ -189,25 +189,8 @@ final class RawCode {
             if (handlers >= data.length) {
                 return State.MALFORMED;
             }
-            // each list: a signed count, that many type/address pairs, and a
-            // catch-all address when the count is zero or negative
-            Cursor in = new Cursor(data, handlers);
-            long lists = in.uleb() & 0xFFFFFFFFL;
-            if (lists == 0 || lists > MAX_IDS) {
+            if (!handlers(new Cursor(data, handlers))) {
                 return State.MALFORMED;
-            }
-            for (long i = 0; i < lists; i++) {
-                int start = in.at;
-                int raw = in.uleb();
-                int bits = 7 * (in.at - start);
-                int size = bits >= 32 ? raw : raw << 32 - bits >> 32 - bits;
-                for (long k = 0; k < Math.abs((long) size); k++) {
-                    in.uleb();
-                    in.uleb();
-                }
-                if (size <= 0) {
-                    in.uleb();
-                }
             }
         }
         for (int i = off + 16; i < end; i++) {
@@ -216,6 +199,32 @@ final class RawCode {
             }
         }
         return State.ZEROED;
+    }
+
+    /**
+     * Reads the catch handler lists of a code item, each a signed count, that
+     * many type/address pairs, and a catch-all address when the count is zero
+     * or negative. False when there are none, or more than there can be.
+     */
+    static boolean handlers(Cursor in) {
+        long lists = in.uleb() & 0xFFFFFFFFL;
+        if (lists == 0 || lists > MAX_IDS) {
+            return false;
+        }
+        for (long i = 0; i < lists; i++) {
+            int start = in.at;
+            int raw = in.uleb();
+            int bits = 7 * (in.at - start);
+            int size = bits >= 32 ? raw : raw << 32 - bits >> 32 - bits;
+            for (long k = 0; k < Math.abs((long) size); k++) {
+                in.uleb();
+                in.uleb();
+            }
+            if (size <= 0) {
+                in.uleb();
+            }
+        }
+        return true;
     }
 
     /** Whether the library's model can be built from these classes as they are. */

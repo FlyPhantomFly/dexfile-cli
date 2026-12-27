@@ -66,6 +66,22 @@ final class ValidateCommand {
             }
         }
 
+        List<Object> mapIssues = new ArrayList<>();
+        List<Object> mapSkipped = new ArrayList<>();
+        for (DexUnit unit : units) {
+            ReadResult rr = unit.rr();
+            if (!SectionMap.supports(rr.version())) {
+                mapSkipped.add(unit.label(Json.obj("version", rr.version().name(), "reason", rr.version().isCompact()
+                        ? "a cdex keeps its data in a section other dexes share" : "this version has no section map")));
+                continue;
+            }
+            for (Object row : SectionMap.check(unit.data(), rr.headerOffset(), rr.version())) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> labelled = (Map<String, Object>) row;
+                mapIssues.add(unit.label(labelled));
+            }
+        }
+
         // self-contained classpath: only the input's own classes are known.
         // A hierarchy that leaves the dex makes resolution non-determinable
         // (Result.exact() == false) — those references are counted as
@@ -82,7 +98,8 @@ final class ValidateCommand {
         if (cap <= 0) {
             throw new UsageException("--max-issues must be positive");
         }
-        int issueTotal = 0;
+        int issueTotal = mapIssues.size();
+        issues.addAll(mapIssues.subList(0, Math.min(cap, issueTotal)));
         int classesChecked = 0;
         int methodsAnalyzed = 0;
         int duplicates = 0;
@@ -297,6 +314,14 @@ final class ValidateCommand {
                     + "linkage and code. repair fixes the header of a flat dex");
         }
         out.put("header", header);
+        Map<String, Object> map = Json.obj("ok", mapIssues.isEmpty(), "checked", units.size() - mapSkipped.size());
+        if (!mapSkipped.isEmpty()) {
+            map.put("not_checked", mapSkipped);
+        }
+        if (!mapIssues.isEmpty()) {
+            map.put("note", "ART refuses to load a dex whose section map does not describe it (see the bad_map issues)");
+        }
+        out.put("map", map);
         attachScan(out, aggregateScans(scans, scans.get(0).readApi(), scans.get(0).readArt()), false);
         return out;
     }
