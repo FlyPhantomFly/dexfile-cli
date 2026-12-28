@@ -197,7 +197,11 @@ final class SectionMap {
             Entry e = entries.get(i);
             Kind kind = KINDS.get(e.type());
             int before = in.at;
-            if (report && in.at > e.offset()) {
+            if (report && i == 0 && in.at > e.offset()) {
+                // a later part of a 041 container: ART walks its sections from its own header, as this does
+                issue(kind.name(), "the section starts at " + hex(e.offset()) + ", before the dex's header at "
+                        + hex(in.at));
+            } else if (report && in.at > e.offset()) {
                 issue(kind.name(), "the section starts at " + hex(e.offset()) + ", inside the "
                         + KINDS.get(entries.get(i - 1).type()).name() + " section, which ends at " + hex(in.at));
             } else if (report && i > 0 && !padding(in.at, (int) e.offset())) {

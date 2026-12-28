@@ -3,6 +3,7 @@ package io.github.flyphantomfly.dexfilecli;
 import com.v7878.dex.DexConstants;
 import com.v7878.dex.DexIO;
 import com.v7878.dex.DexVersion;
+import com.v7878.dex.ReadOptions;
 import com.v7878.dex.WriteOptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -218,6 +219,42 @@ class SectionMapTest {
         int second = DexHeader.s32(container, 32);
         DexHeader.put32(container, second + 52, 0);
         assertEquals(List.of("part1"), problems(validate(dir, container)).stream().map(i -> i.get("dex")).toList());
+    }
+
+    private static byte[] container() {
+        return DexIO.writeDexContainer(WriteOptions.defaultOptions().withDexVersion(DexVersion.DEX041)
+                .withTargetApi(36), DexIO.read(ReadOptions.defaultOptions().withTargetApi(36), RICH, 0, 0), DexIO.read(Audit20261224Test.oneClassDex("La/B;")));
+    }
+
+    /** DXP-7: ART walks a part's sections from its own header ("Section overlap or out-of-order map: 78, 4"). */
+    @Test
+    void aSectionBeforeItsPartsHeaderIsABadMap(@TempDir Path dir) throws Exception {
+        byte[] container = container();
+        int second = DexHeader.s32(container, 32);
+        int map = DexHeader.s32(container, second + 52); // a container's offsets count from its start
+        assertEquals(DexConstants.TYPE_HEADER_ITEM, DexHeader.u16(container, map + 4));
+        DexHeader.put32(container, map + 4 + 8, 4);
+        var found = problems(validate(dir, container));
+        assertEquals(List.of("part1"), found.stream().map(i -> i.get("dex")).distinct().toList());
+        assertTrue(found.stream().anyMatch(i -> i.get("section").equals("header")
+                && i.get("message").toString().contains("before the dex's header at " + "0x" + Integer.toHexString(second))), found.toString());
+    }
+
+    /** As randomDamageNeverEscapes, for the second part of a container, whose header is not at 0. */
+    @Test
+    void randomDamageToALaterPartNeverEscapes() {
+        byte[] sound = container();
+        int second = DexHeader.s32(sound, 32);
+        int map = DexHeader.s32(sound, second + 52);
+        var random = new java.util.Random(20261227);
+        for (int i = 0; i < 20_000; i++) {
+            byte[] dex = sound.clone();
+            for (int k = 0; k < 3; k++) {
+                int at = random.nextInt(2) == 0 ? map + random.nextInt(sound.length - map) : second + 40 + random.nextInt(sound.length - second - 40);
+                dex[at] = (byte) random.nextInt(256);
+            }
+            assertNotNull(SectionMap.check(dex, second, DexVersion.DEX041));
+        }
     }
 
     @Test
