@@ -49,7 +49,7 @@ final class XrefsCommand {
     }
 
     /** The ids of this dex the query is about; an empty set means the dex cannot match. */
-    private static Set<Object> wanted(DexIO.DexReaderCache cache, Query q) {
+    static Set<Object> wanted(DexIO.DexReaderCache cache, Query q) {
         Set<Object> out = new HashSet<>();
         if (q.string() != null) {
             if (cache.getStrings().contains(q.string())) {
