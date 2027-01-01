@@ -50,7 +50,8 @@ public final class Main {
               dexfile-cli recover <base dex> <restored dex> [--out PATH] [--limit N] [--api N]
               dexfile-cli version
 
-            global flags (usable on any subcommand):
+            flags (a subcommand takes the flags on its usage line, plus --api and --era on every
+            subcommand but repair and version, and --args-file on all):
               --api N                     pin the target-API interpretation (read + write); must be >= 1
               --era dalvik|art            pin the runtime era on read + write
               --limit N                   listing cap (info --classes 100; xrefs, strings, methods,
@@ -79,8 +80,8 @@ public final class Main {
                                           (convert/patch/merge/split/recover; warning in the JSON)
               --allow-cdex                merge: write cdex output
 
-            flags accept --flag value or --flag=value; a value flag with no value, and any
-            unknown flag, is a usage error (exit 2).
+            flags accept --flag value or --flag=value; a value flag with no value, an unknown
+            flag, and a flag the subcommand does not take, are usage errors (exit 2).
             ops file: a JSON array of operations:
               {"op": "replace-const-string", "old": "...", "new": "..."}
               {"op": "rename", "target": "class|method|field", "class": "a.b.C",
@@ -140,6 +141,31 @@ public final class Main {
             new FlagSpec("scan", false),
             new FlagSpec("allow-ambiguous-odex", false),
             new FlagSpec("allow-cdex", false));
+
+    /**
+     * DXF-9: the flags each subcommand reads, taken from what its branch in {@link #run} passes on.
+     * A declared flag the subcommand does not take is a usage error instead of being ignored.
+     * --args-file is consumed before parsing, so every subcommand accepts it.
+     */
+    static final Map<String, List<String>> COMMAND_FLAGS = Map.ofEntries(
+            Map.entry("info", List.of("api", "era", "classes", "limit", "scan")),
+            Map.entry("extract", List.of("out", "api", "era", "max-entry-mb")),
+            Map.entry("convert", List.of("to", "out", "api", "era", "allow-ambiguous-odex")),
+            Map.entry("patch", List.of("ops", "out", "dry-run", "api", "era", "allow-ambiguous-odex")),
+            Map.entry("assemble", List.of("out", "api", "era")),
+            Map.entry("split", List.of("out", "api", "era", "allow-ambiguous-odex")),
+            Map.entry("outline", List.of("class", "api", "era")),
+            Map.entry("validate", List.of("max-issues", "api", "era")),
+            Map.entry("merge", List.of("out", "api", "era", "allow-ambiguous-odex", "allow-cdex")),
+            Map.entry("disassemble", List.of("class", "method", "descriptor", "out", "api", "era")),
+            Map.entry("xrefs", List.of("class", "method", "field", "descriptor", "string", "reflections",
+                    "limit", "api", "era")),
+            Map.entry("strings", List.of("regex", "usage", "limit", "api", "era")),
+            Map.entry("methods", List.of("class-filter", "method-filter", "flag", "calls", "limit", "api", "era")),
+            Map.entry("repair", List.of("out")),
+            Map.entry("coverage", List.of("limit", "api", "era")),
+            Map.entry("recover", List.of("out", "limit", "api", "era", "allow-ambiguous-odex")),
+            Map.entry("version", List.of()));
 
     public static void main(String[] args) {
         int exit;
@@ -240,6 +266,16 @@ public final class Main {
                         "unknown flag '" + args[i] + "' (this CLI uses long --flags)");
             } else {
                 positional.add(args[i]);
+            }
+        }
+        List<String> accepted = COMMAND_FLAGS.get(cmd);
+        if (accepted != null) {
+            for (String key : flags.keySet()) {
+                if (!key.equals("args-file") && !accepted.contains(key)) {
+                    throw new Commands.UsageException("'" + cmd + "' does not take --" + key + "; it takes "
+                            + (accepted.isEmpty() ? "no flags"
+                            : String.join(", ", accepted.stream().map(f -> "--" + f).toList())));
+                }
             }
         }
         Integer api = intFlag(flags, "api", 1);
