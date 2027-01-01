@@ -45,6 +45,7 @@ public final class Main {
                           or: --reflections
               dexfile-cli strings <dex|container|apk> [--regex R] [--usage] [--limit N]
               dexfile-cli methods <dex|container|apk> [--class-filter S] [--method-filter S] [--flag NATIVE] [--calls] [--limit N]
+              dexfile-cli hierarchy <dex|container|apk> --class C [--method M [--descriptor D]] [--trivial-throw] [--limit N]
               dexfile-cli repair <dex> [--out PATH]
               dexfile-cli coverage <dex|container|apk> [--limit N] [--api N]
               dexfile-cli recover <base dex> <restored dex> [--out PATH] [--limit N] [--api N]
@@ -55,13 +56,13 @@ public final class Main {
               --api N                     pin the target-API interpretation (read + write); must be >= 1
               --era dalvik|art            pin the runtime era on read + write
               --limit N                   listing cap (info --classes 100; xrefs, strings, methods,
-                                          coverage and recover 200)
+                                          hierarchy, coverage and recover 200)
               --out DIR|PATH              output location
               --to VERSION                convert target version (007-041 or cdex001;
                                           milestones round-trip their own version only)
               --ops FILE                  patch ops file
               --class NAME                the class, dotted or as a descriptor
-              --method NAME, --field NAME the member (disassemble, xrefs)
+              --method NAME, --field NAME the member (disassemble, xrefs, hierarchy)
               --descriptor D              one overload, e.g. (I)V, or a field's type
               --string S                  xrefs: an exact string
               --reflections               xrefs: the classes loaded by name (Class.forName, loadClass)
@@ -70,6 +71,7 @@ public final class Main {
               --class-filter, --method-filter S  methods: part of the class or method name
               --flag NAME                 methods: only those with this access flag
               --calls                     methods: add callers and callees
+              --trivial-throw             hierarchy: count a body that only throws a new exception as trivial
               --dry-run                   patch: report matches and affected methods, write nothing
               --max-issues N              validate issue cap; must be >= 1
               --max-entry-mb N            extract per-entry size cap in MiB (default 256; 0 disables)
@@ -109,7 +111,7 @@ public final class Main {
     static final List<String> SUBCOMMANDS = List.of(
             "info", "extract", "convert", "patch", "assemble",
             "split", "outline", "validate", "merge",
-            "disassemble", "xrefs", "strings", "methods",
+            "disassemble", "xrefs", "strings", "methods", "hierarchy",
             "repair", "coverage", "recover", "version");
 
     /** The declared flags: exactly the ones Main reads today, plus --max-entry-mb (A1) and --args-file (A5). */
@@ -136,6 +138,7 @@ public final class Main {
             new FlagSpec("reflections", false),
             new FlagSpec("usage", false),
             new FlagSpec("calls", false),
+            new FlagSpec("trivial-throw", false),
             new FlagSpec("dry-run", false),
             new FlagSpec("classes", false),
             new FlagSpec("scan", false),
@@ -162,6 +165,7 @@ public final class Main {
                     "limit", "api", "era")),
             Map.entry("strings", List.of("regex", "usage", "limit", "api", "era")),
             Map.entry("methods", List.of("class-filter", "method-filter", "flag", "calls", "limit", "api", "era")),
+            Map.entry("hierarchy", List.of("class", "method", "descriptor", "trivial-throw", "limit", "api", "era")),
             Map.entry("repair", List.of("out")),
             Map.entry("coverage", List.of("limit", "api", "era")),
             Map.entry("recover", List.of("out", "limit", "api", "era", "allow-ambiguous-odex")),
@@ -361,6 +365,17 @@ public final class Main {
                 require(positional.size() == 1, "methods needs exactly one input file");
                 out = MethodsCommand.methods(positional.get(0), flags.get("class-filter"), flags.get("method-filter"),
                         flags.get("flag"), flags.containsKey("calls"), limit != null ? limit : 200, api, era);
+            }
+            case "hierarchy" -> {
+                require(positional.size() == 1, "hierarchy needs exactly one input file");
+                require(flags.containsKey("class"), "hierarchy needs --class <class name>");
+                require(flags.containsKey("method") || !flags.containsKey("descriptor"),
+                        "--descriptor needs --method");
+                require(flags.containsKey("method") || !flags.containsKey("trivial-throw"),
+                        "--trivial-throw needs --method");
+                out = HierarchyCommand.hierarchy(positional.get(0), flags.get("class"), flags.get("method"),
+                        flags.get("descriptor"), flags.containsKey("trivial-throw"), limit != null ? limit : 200,
+                        api, era);
             }
             case "repair" -> {
                 require(positional.size() == 1, "repair needs exactly one dex file");

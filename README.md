@@ -1,6 +1,6 @@
 # dexfile-cli
 
-A command-line tool for working with Android dex files: inspect them, search and disassemble a whole APK, pull dexes out of it, convert between dex versions, apply small targeted patches, assemble a class from smali, validate a dex's linkage and method bodies, merge dexes back into one, split a big dex under the 64K-reference limit, and put a dumped dex back in order: repair its header, see which methods lost their code, take the code from a second dump. All the format-heavy lifting is done by [DexFile](https://github.com/vova7878/DexFile) and [Smali](https://github.com/vova7878/DexFile/tree/main/smali) (Vladimir Kozelkov's `com.v7878` libraries); this repo wraps them in a single self-contained jar with 16 subcommands.
+A command-line tool for working with Android dex files: inspect them, search and disassemble a whole APK, pull dexes out of it, convert between dex versions, apply small targeted patches, assemble a class from smali, validate a dex's linkage and method bodies, merge dexes back into one, split a big dex under the 64K-reference limit, and put a dumped dex back in order: repair its header, see which methods lost their code, take the code from a second dump. All the format-heavy lifting is done by [DexFile](https://github.com/vova7878/DexFile) and [Smali](https://github.com/vova7878/DexFile/tree/main/smali) (Vladimir Kozelkov's `com.v7878` libraries); this repo wraps them in a single self-contained jar with 17 subcommands.
 
 Every invocation prints exactly one JSON object on stdout; human-readable logs go to stderr. That contract is deliberate — the tool is meant to be driven by scripts and other programs, not poked at interactively.
 
@@ -19,10 +19,10 @@ If you were looking for the library itself, that's [vova7878/DexFile](https://gi
 
 | | DexFile (upstream) | dexfile-cli (this repo) |
 | --- | --- | --- |
-| Shape | Java library (`com.v7878.dex.*`) — you write Java/Kotlin against its API | Runnable CLI — 16 subcommands, no code to write |
+| Shape | Java library (`com.v7878.dex.*`) — you write Java/Kotlin against its API | Runnable CLI — 17 subcommands, no code to write |
 | Output | In-process objects you consume however you like | One JSON object per run on stdout, logs on stderr, fixed exit codes |
 | Reading | Reads whatever you point it at: flat dex, containers, cdex | Same, plus a magic-scan fallback that hunts for dex/cdex magics anywhere in the file (vdex-era cdex, packer-shuffled dex, dey-embedded dex) and an API ladder (34 → 28 → 21 → 19 → min; the pre-release 007/009/012/013 pin to their era api) that retries the read under different target-API interpretations, odex instructions always enabled |
-| APKs | — | `outline`, `disassemble`, `xrefs`, `strings`, `methods`, `validate` and `patch` take the APK itself; `extract` pulls out every `*.dex` entry (041 containers get split into parts) |
+| APKs | — | `outline`, `disassemble`, `xrefs`, `strings`, `methods`, `hierarchy`, `validate` and `patch` take the APK itself; `extract` pulls out every `*.dex` entry (041 containers get split into parts) |
 | Patching | Full rewriter API (`DexRewriter`) | `patch` drives that rewriter for you from a JSON ops file — no rewriter boilerplate |
 | Smali | `SmaliIO` API | `assemble`: one smali text file → dex |
 | Splitting | `DexIO.balanceAll` | `split`: same balancer, wired to write the parts out |
@@ -67,9 +67,12 @@ java -jar build/libs/dexfile-cli.jar <subcommand> [options]
 | `xrefs <in> --class <name>` | every instruction that refers to the class or a member of it, with the calling method, opcode and code offset. `--method` or `--field` (and `--descriptor`) narrows it to one member, a comma-separated `--class` asks about several classes in one run, and `--string TEXT` finds the users of an exact string, static field values included. `--reflections` lists the classes loaded by name instead, see below |
 | `strings <in>` | the string tables, filtered by `--regex`; `--usage` keeps only strings that code or a static field uses and names the users |
 | `methods <in>` | methods by `--class-filter`, `--method-filter` and `--flag NATIVE`; `--calls` adds callers and callees, also for framework methods the code calls |
+| `hierarchy <in> --class <name>` | the class's `superclasses` up to the first one outside the input (marked `external`), its `interfaces` (with those of its superclasses), its `subclasses` with their `depth` and, for an interface, its `implementers` (`direct`, or `via` the superclass that implements it, also through an interface that extends it), across every dex of an APK. `--method NAME` (with `--descriptor`) adds `overrides`: each of those classes that declares the method, with `trivial` and a `trivial_reason`. `--limit` caps each list (`*_total` counts all) |
 | `outline <in> --class <name>` | per-class outline without decompiling — descriptor, super, interfaces, formatted access flags, fields (name/type/flags), methods (name/descriptor/flags/registers), annotation count, dex version; class names are Java-style dotted or descriptors, like the patch ops |
 
-`<in>` is a dex, a dex 041 container or an APK. An APK means its root `classes.dex`, `classes2.dex`, `classes3.dex`… entries in load order, the names ART loads (`classes1.dex` or `classes02.dex` are not read), and rows then carry a `dex` field. `xrefs`, `strings`, `methods`, `coverage` and `recover` list 200 rows unless you pass `--limit N`; `total` always counts everything. A dex entry or class that cannot be read is reported in `skipped` or `unreadable_classes`, never dropped silently.
+`<in>` is a dex, a dex 041 container or an APK. An APK means its root `classes.dex`, `classes2.dex`, `classes3.dex`… entries in load order, the names ART loads (`classes1.dex` or `classes02.dex` are not read), and rows then carry a `dex` field. `xrefs`, `strings`, `methods`, `hierarchy`, `coverage` and `recover` list 200 rows unless you pass `--limit N`; `total` always counts everything. A dex entry or class that cannot be read is reported in `skipped` or `unreadable_classes`, never dropped silently.
+
+A body is `trivial` when, skipping `nop` (debug info is not an instruction), it is exactly one of: `return-void`; `const/4 vX, 0` or `1` then `return vX`; `const/4 vX, 0` then `return-object vX` (null); `return`, `return-wide` or `return-object` of a parameter register (`p0` of an instance method is `this`); and, only with `--trivial-throw`, `new-instance vX, T`, optional constants into other registers, `invoke-direct` of `T.<init>` on `vX`, `throw vX`. A method with no code (abstract or native) has `no_code: true`. This is a shape check on one method: a body that calls a helper which does nothing is not trivial.
 
 Options:
 
