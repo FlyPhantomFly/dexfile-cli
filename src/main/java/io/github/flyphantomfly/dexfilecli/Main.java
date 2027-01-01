@@ -41,6 +41,7 @@ public final class Main {
               dexfile-cli merge <dex...> [--out PATH] [--api N] [--allow-cdex]
               dexfile-cli disassemble <dex|container|apk> --class C [--method M [--descriptor D]] [--out PATH]
               dexfile-cli xrefs <dex|container|apk> --class C[,C2...] [--method M | --field F] [--descriptor D] [--limit N]
+                          or: --class C --method M [--descriptor D] --args
                           or: --string S
                           or: --reflections
               dexfile-cli strings <dex|container|apk> [--regex R] [--usage] [--limit N]
@@ -66,6 +67,7 @@ public final class Main {
               --descriptor D              one overload, e.g. (I)V, or a field's type
               --string S                  xrefs: an exact string
               --reflections               xrefs: the classes loaded by name (Class.forName, loadClass)
+              --args                      xrefs: the constants that reach each argument of each call to the method
               --regex R                   strings: a Java regex, matched anywhere in the string
               --usage                     strings: only strings in use, with the methods that use them
               --class-filter, --method-filter S  methods: part of the class or method name
@@ -136,6 +138,7 @@ public final class Main {
             new FlagSpec("method-filter", true),
             new FlagSpec("flag", true),
             new FlagSpec("reflections", false),
+            new FlagSpec("args", false),
             new FlagSpec("usage", false),
             new FlagSpec("calls", false),
             new FlagSpec("trivial-throw", false),
@@ -161,7 +164,7 @@ public final class Main {
             Map.entry("validate", List.of("max-issues", "api", "era")),
             Map.entry("merge", List.of("out", "api", "era", "allow-ambiguous-odex", "allow-cdex")),
             Map.entry("disassemble", List.of("class", "method", "descriptor", "out", "api", "era")),
-            Map.entry("xrefs", List.of("class", "method", "field", "descriptor", "string", "reflections",
+            Map.entry("xrefs", List.of("class", "method", "field", "descriptor", "string", "reflections", "args",
                     "limit", "api", "era")),
             Map.entry("strings", List.of("regex", "usage", "limit", "api", "era")),
             Map.entry("methods", List.of("class-filter", "method-filter", "flag", "calls", "limit", "api", "era")),
@@ -346,10 +349,20 @@ public final class Main {
             case "xrefs" -> {
                 require(positional.size() == 1, "xrefs needs exactly one input file");
                 if (flags.containsKey("reflections")) {
-                    for (String other : List.of("class", "method", "field", "descriptor", "string")) {
+                    for (String other : List.of("class", "method", "field", "descriptor", "string", "args")) {
                         require(!flags.containsKey(other), "--reflections does not go with --" + other);
                     }
                     out = ReflectionScan.reflections(positional.get(0), limit != null ? limit : 200, api, era);
+                    break;
+                }
+                if (flags.containsKey("args")) {
+                    for (String other : List.of("field", "string")) {
+                        require(!flags.containsKey(other), "--args does not go with --" + other);
+                    }
+                    require(flags.containsKey("class") && flags.containsKey("method"),
+                            "--args needs --class and --method");
+                    out = ArgsScan.args(positional.get(0), XrefsCommand.query(flags.get("class"), flags.get("method"),
+                            null, flags.get("descriptor"), null), limit != null ? limit : 200, api, era);
                     break;
                 }
                 out = XrefsCommand.xrefs(positional.get(0), XrefsCommand.query(flags.get("class"),

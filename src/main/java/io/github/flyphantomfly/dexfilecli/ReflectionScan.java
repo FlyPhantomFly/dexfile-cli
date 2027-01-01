@@ -1,7 +1,5 @@
 package io.github.flyphantomfly.dexfilecli;
 
-import com.v7878.dex.Opcode;
-import com.v7878.dex.analysis.AnalysisOptions;
 import com.v7878.dex.analysis.AnalyzedMethod;
 import com.v7878.dex.analysis.Position;
 import com.v7878.dex.analysis.Register;
@@ -10,15 +8,10 @@ import com.v7878.dex.immutable.MethodDef;
 import com.v7878.dex.immutable.MethodId;
 import com.v7878.dex.immutable.TypeId;
 import com.v7878.dex.immutable.bytecode.Instruction;
-import com.v7878.dex.immutable.bytecode.InstructionN1c;
 import com.v7878.dex.immutable.bytecode.InstructionNrc;
 import com.v7878.dex.immutable.bytecode.InstructionNv5c;
-import com.v7878.dex.immutable.bytecode.iface.SingleReferenceInstruction;
-import com.v7878.dex.rewriter.LegacyRewriter;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -32,8 +25,6 @@ final class ReflectionScan {
 
     private static final TypeId CLASS = TypeId.of("Ljava/lang/Class;");
     private static final TypeId STRING = TypeId.of("Ljava/lang/String;");
-
-    private static final LegacyRewriter LEGACY = new LegacyRewriter();
 
     private ReflectionScan() {
     }
@@ -70,36 +61,19 @@ final class ReflectionScan {
             }
             boolean legacy = unit.rr().version().isMilestone();
             n[2] += CodeWalk.classes(unit.rr().cache(), cls -> {
-                AnalyzedMethod[] last = new AnalyzedMethod[1]; // one analysis per method, however many calls
-                String[] failure = new String[1];
-                MethodDef[] of = new MethodDef[1];
-                int[] call = new int[1]; // which matching call of the method this is
+                // one analysis per method, however many calls
+                ReachingConstants.Methods methods = new ReachingConstants.Methods(cls, legacy, wanted::contains);
                 CodeWalk.code(cls, (c, m, offset, ins, ref) -> {
                     if (!(ref instanceof MethodId id) || !wanted.contains(id)) {
                         return;
                     }
-                    if (of[0] != m) {
-                        of[0] = m;
-                        last[0] = null;
-                        failure[0] = null;
-                        call[0] = 0;
-                        try {
-                            // the analysis knows only the modern instruction set
-                            last[0] = AnalyzedMethod.analyze(c.getType(), legacy ? LEGACY.rewriteMethodDef(m) : m,
-                                    AnalysisOptions.defaultOptions().withVerification(false));
-                        } catch (RuntimeException e) {
-                            failure[0] = "the method does not analyze: " + e.getMessage();
-                        }
-                    }
+                    AnalyzedMethod analyzed = methods.analyze(m);
                     Set<String> names = new TreeSet<>();
                     Set<String> unresolved = new TreeSet<>();
-                    if (last[0] == null) {
-                        unresolved.add(failure[0]);
+                    if (analyzed == null) {
+                        unresolved.add(methods.failure());
                     } else {
-                        // offset is the input's; a rewrite may move the call but keeps the order
-                        Position at = legacy ? nthCall(last[0], wanted, call[0]++)
-                                : last[0].getPositions().get(offset);
-                        resolve(last[0], at, id, names, unresolved);
+                        resolve(analyzed, methods.position(offset), id, names, unresolved);
                     }
                     targets.addAll(names);
                     if (!unresolved.isEmpty()) {
@@ -129,17 +103,6 @@ final class ReflectionScan {
         return unit.label(row);
     }
 
-    private static Position nthCall(AnalyzedMethod method, Set<MethodId> wanted, int n) {
-        var positions = method.getPositions();
-        for (int i = 0; i < positions.size(); i++) {
-            if (positions.valueAt(i).instruction() instanceof SingleReferenceInstruction s
-                    && s.getReference1() instanceof MethodId id && wanted.contains(id) && n-- == 0) {
-                return positions.valueAt(i);
-            }
-        }
-        throw new IllegalStateException("a call was lost in the rewrite to modern instructions");
-    }
-
     /** Every value that can reach the name argument: strings go to *names*, the rest to *unresolved*. */
     private static void resolve(AnalyzedMethod method, Position call, MethodId id,
                                 Set<String> names, Set<String> unresolved) {
@@ -164,33 +127,19 @@ final class ReflectionScan {
             unresolved.add("an undefined register");
             return;
         }
-        Deque<Register> todo = new ArrayDeque<>(method.value_sources(name));
-        Set<Register> done = new HashSet<>();
-        while (!todo.isEmpty()) {
-            Register source = todo.poll();
-            if (!done.add(source)) {
-                continue;
-            }
-            if (source.isZeroOrNull()) {
+        for (ReachingConstants.Leaf leaf : ReachingConstants.leaves(method, name)) {
+            if (leaf instanceof ReachingConstants.Zero) {
                 unresolved.add("null");
-            } else if (source.isUndefined() || source.getSource().isParameter()) {
+            } else if (leaf instanceof ReachingConstants.Parameter || leaf instanceof ReachingConstants.Undefined) {
                 unresolved.add("a parameter");
-            } else {
-                Position from = method.getPositions().get(source.getSource().address());
-                if (from.opcode() == Opcode.CHECK_CAST) {
-                    // the cast value is the value before the cast
-                    Register before = from.before().at(((InstructionN1c) from.<Instruction>instruction()).getRegister1());
-                    todo.addAll(method.value_sources(before));
-                    continue;
-                }
-                if (from.opcode() == Opcode.MOVE_RESULT_OBJECT && from.index() > 0) {
-                    from = method.getPositions().valueAt(from.index() - 1); // the call it is the result of
-                }
-                Instruction by = from.instruction();
-                Object ref = by instanceof SingleReferenceInstruction s ? s.getReference1() : null;
+            } else if (leaf instanceof ReachingConstants.TooDeep) {
+                unresolved.add("too many sources");
+            } else if (leaf instanceof ReachingConstants.Made made) {
+                Object ref = made.reference();
                 if (ref instanceof String constant) {
                     names.add(constant);
                 } else {
+                    Instruction by = made.instruction();
                     unresolved.add(ref == null ? by.getName() : by.getName() + " " + XrefsCommand.show(ref));
                 }
             }
