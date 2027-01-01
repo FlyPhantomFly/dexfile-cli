@@ -13,7 +13,6 @@ import com.v7878.dex.immutable.bytecode.InstructionN1i;
 import com.v7878.dex.immutable.bytecode.InstructionN1x;
 import com.v7878.dex.immutable.bytecode.InstructionNrc;
 import com.v7878.dex.immutable.bytecode.InstructionNv5c;
-import io.github.flyphantomfly.dexfilecli.Commands.UsageException;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -57,20 +56,30 @@ final class HierarchyCommand {
                 break;
             }
         }
-        if (target == null) {
-            throw new UsageException("class '" + want + "' not found in '" + input + "'");
-        }
+        // a class the input only refers to (a framework class) still has subclasses and implementers here
+        TypeId type = target != null ? target.getType() : TypeId.of("L" + want.replace('.', '/') + ";");
+        Boolean isInterface = target != null ? Boolean.valueOf(target.isInterface()) : referencedAs(all, type);
         ClassPath cp = new ClassPath(all.byType()::get);
-        Map<String, Object> out = Json.obj("input", input, "class", want, "interface", target.isInterface());
-        if (all.dex().get(target.getType()) != null) {
-            out.put("dex", all.dex().get(target.getType()));
+        Map<String, Object> out = Json.obj("input", input, "class", want, "interface", isInterface);
+        if (target == null) {
+            // nothing implementing a framework interface is an answer, not a mistake: a scan asks on every APK
+            out.put("external", true);
+            out.put("note", isInterface == null
+                    ? "the class is not in the input and no class in it extends or implements it"
+                    : "the class is not in the input: its superclasses and interfaces are not known, "
+                    + "the classes below it are");
+        } else if (all.dex().get(type) != null) {
+            out.put("dex", all.dex().get(type));
         }
 
         // up: the superclass chain until the input's classes end, then the interfaces of the whole chain
         List<Object> supers = new ArrayList<>();
-        List<ClassDef> chain = new ArrayList<>(List.of(target));
-        Set<TypeId> seen = new HashSet<>(Set.of(target.getType()));
-        for (TypeId up = target.getSuperclass(); up != null && seen.add(up); ) {
+        List<ClassDef> chain = new ArrayList<>();
+        if (target != null) {
+            chain.add(target);
+        }
+        Set<TypeId> seen = new HashSet<>(Set.of(type));
+        for (TypeId up = target == null ? null : target.getSuperclass(); up != null && seen.add(up); ) {
             ClassDef def = cp.resolveClass(up);
             Map<String, Object> row = row(all, up);
             supers.add(row);
@@ -91,7 +100,7 @@ final class HierarchyCommand {
                 children.computeIfAbsent(c.getSuperclass(), k -> new ArrayList<>()).add(c);
             }
         }
-        Map<ClassDef, Integer> below = below(target, children);
+        Map<ClassDef, Integer> below = below(type, children);
         List<Map<String, Object>> subclasses = new ArrayList<>();
         below.forEach((c, depth) -> {
             Map<String, Object> row = row(all, c.getType());
@@ -102,9 +111,9 @@ final class HierarchyCommand {
 
         List<ClassDef> related = new ArrayList<>(chain);
         related.addAll(below.keySet());
-        if (target.isInterface()) {
+        if (Boolean.TRUE.equals(isInterface)) {
             List<Map<String, Object>> implementers = new ArrayList<>();
-            for (Map.Entry<ClassDef, String> e : implementers(all, target, children).entrySet()) {
+            for (Map.Entry<ClassDef, String> e : implementers(all, type, children).entrySet()) {
                 Map<String, Object> row = row(all, e.getKey().getType());
                 if (e.getValue() == null) {
                     row.put("direct", true);
@@ -200,18 +209,32 @@ final class HierarchyCommand {
         return out;
     }
 
+    /** Whether the input uses *type* as an interface (true), a superclass (false) or neither (null). */
+    private static Boolean referencedAs(Classes all, TypeId type) {
+        Boolean out = null;
+        for (ClassDef c : all.byType().values()) {
+            if (c.getInterfaces().contains(type)) {
+                return true;
+            }
+            if (type.equals(c.getSuperclass())) {
+                out = false;
+            }
+        }
+        return out;
+    }
+
     /** The classes below *top* by superclass, breadth first, with their distance from it. */
-    private static Map<ClassDef, Integer> below(ClassDef top, Map<TypeId, List<ClassDef>> children) {
+    private static Map<ClassDef, Integer> below(TypeId top, Map<TypeId, List<ClassDef>> children) {
         Map<ClassDef, Integer> out = new LinkedHashMap<>();
-        ArrayDeque<ClassDef> todo = new ArrayDeque<>(List.of(top));
-        Map<ClassDef, Integer> depth = new HashMap<>(Map.of(top, 0));
+        ArrayDeque<TypeId> todo = new ArrayDeque<>(List.of(top));
+        Map<TypeId, Integer> depth = new HashMap<>(Map.of(top, 0));
         while (!todo.isEmpty()) {
-            ClassDef c = todo.poll();
-            for (ClassDef child : children.getOrDefault(c.getType(), List.of())) {
-                if (child != top && !depth.containsKey(child)) {
-                    depth.put(child, depth.get(c) + 1);
-                    out.put(child, depth.get(child));
-                    todo.add(child);
+            TypeId t = todo.poll();
+            for (ClassDef child : children.getOrDefault(t, List.of())) {
+                if (!depth.containsKey(child.getType())) {
+                    depth.put(child.getType(), depth.get(t) + 1);
+                    out.put(child, depth.get(child.getType()));
+                    todo.add(child.getType());
                 }
             }
         }
@@ -222,9 +245,9 @@ final class HierarchyCommand {
      * The classes that implement *iface*: those naming it, or an interface that extends it, are
      * direct (value null); their subclasses implement it through that class (value: its name).
      */
-    private static Map<ClassDef, String> implementers(Classes all, ClassDef iface,
+    private static Map<ClassDef, String> implementers(Classes all, TypeId iface,
                                                       Map<TypeId, List<ClassDef>> children) {
-        Set<TypeId> family = new HashSet<>(Set.of(iface.getType()));
+        Set<TypeId> family = new HashSet<>(Set.of(iface));
         for (boolean grew = true; grew; ) {
             grew = false;
             for (ClassDef c : all.byType().values()) {
@@ -241,7 +264,7 @@ final class HierarchyCommand {
             }
         }
         for (ClassDef direct : new ArrayList<>(out.keySet())) {
-            for (ClassDef sub : below(direct, children).keySet()) {
+            for (ClassDef sub : below(direct.getType(), children).keySet()) {
                 out.putIfAbsent(sub, direct.getType().getName());
             }
         }

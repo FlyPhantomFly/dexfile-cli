@@ -179,9 +179,35 @@ class HierarchyTest {
     }
 
     @Test
-    void anUnknownClassIsAUsageError() throws Exception {
-        Path in = all();
-        assertThrows(Commands.UsageException.class, () -> run(in, "h.Nope", null, false, 200));
+    void anInterfaceTheInputOnlyImplementsStillHasItsImplementersAndOverrides() throws Exception {
+        Map<String, Object> out = run(dex(BASE, MID, LEAF), "h.Trust", "check", false, 200);
+        assertEquals(true, out.get("external"));
+        assertEquals(true, out.get("interface"));
+        assertEquals(List.of(), out.get("superclasses"));
+        assertEquals(List.of("h.Base", "h.Mid", "h.Leaf"), names(out, "implementers"));
+        assertEquals("h.Base", rows(out, "implementers").get(2).get("via"));
+        assertEquals(List.of("h.Base", "h.Leaf"), names(out, "overrides"));
+    }
+
+    @Test
+    void aSuperclassTheInputOnlyExtendsStillHasItsSubclasses() throws Exception {
+        Map<String, Object> out = run(dex(MID, LEAF), "h.Base", null, false, 200);
+        assertEquals(true, out.get("external"));
+        assertEquals(false, out.get("interface"));
+        assertEquals(List.of("h.Mid", "h.Leaf"), names(out, "subclasses"));
+        assertEquals(List.of(1, 2), rows(out, "subclasses").stream().map(r -> r.get("depth")).toList());
+        assertFalse(out.containsKey("implementers"));
+    }
+
+    @Test
+    void aClassNothingInTheInputNamesIsAnEmptyAnswerWithANote() throws Exception {
+        Map<String, Object> out = run(all(), "javax.net.ssl.X509TrustManager", "checkServerTrusted", false, 200);
+        assertEquals(true, out.get("external"));
+        assertNull(out.get("interface"), "neither extended nor implemented: not known");
+        assertEquals(List.of(), out.get("subclasses"));
+        assertEquals(List.of(), out.get("overrides"));
+        assertFalse(out.containsKey("implementers"));
+        assertTrue(((String) out.get("note")).contains("no class in it extends or implements it"));
     }
 
     // ── the trivial patterns, one method each, and near misses ──
